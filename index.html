@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<!--
+  Health Tracking App  (formerly "Therapy Exercise Tracker", exercise-app-01/02.html)
+  Created by Claude (Opus 5.5), 16 Dec 2026
+  v02 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
+  v03 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
+  v04 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
+
+  CHANGE LOG
+  v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
+                    - Today screen: spirometer hourly tally, exercise sets/day and days/week.
+                    - Spirometer: log a sitting with a score for each breath.
+                    - Rep/set counter: tap-per-rep or auto-paced spoken counting, rest timer.
+                    - Plans: add/edit/delete exercises, set spirometer hourly goal.
+                    - History list, JSON backup/restore, CSV export.
+                    Data is stored only in this browser (localStorage) on this device.
+                    Week is counted Monday to Sunday (assumption, adjustable later).
+  v02  19 Dec 2026  Vital signs tracking.
+                    - New Vitals tab: date/time, blood pressure (systolic/diastolic),
+                      temperature, pulse, weight, optional note. Every field is optional;
+                      at least one reading is needed to save.
+                    - Date/time fills in automatically with the current time; it can be
+                      changed to enter readings taken earlier (e.g. from paper notes).
+                    - Units chosen on the Vitals tab (°F/°C, lb/kg); stored with each entry.
+                    - Recent readings list with two-tap Delete for typos.
+                    - Today shows the latest reading; History, CSV export include vitals.
+                    - Data compatible with v01: same storage key, existing log untouched;
+                      v01 backups restore fine.
+  v03  19 Dec 2026  Renamed to Health Tracking App (file health-tracking-app-03.html).
+                    - Dates shown as YYYY-MM-DD, times as 24-hour HH:MM everywhere
+                      (screens, History, CSV). Vitals date/time entry uses plain
+                      YYYY-MM-DD and HH:MM fields so every browser shows the same format.
+                    - Data safety: restore now MERGES a backup into what is already here
+                      (no duplicates, nothing overwritten), so data can be moved from an
+                      older copy of the app. Backup/restore moved to its own Data tab.
+                    - Today shows a reminder when there is no backup for 7+ days.
+                    - Data tab shows where this copy stores its data and asks the browser
+                      to keep the data (navigator.storage.persist, where supported).
+                    - Only one pop-up message shows at a time (they used to overlap).
+  v04  19 Dec 2026  Restore is now a large button ("Restore from backup file") in its own
+                    card on the Data tab, instead of the small browser file field.
+                    First version intended for GitHub Pages hosting (served as index.html).
+                    - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
+                      same web address is picked up automatically.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f8b">
+<title>Health Tracking App</title>
+<style>
+  :root { --blue:#1f5f8b; --green:#2e7d32; --amber:#b26a00; --bg:#f4f6f8; --card:#fff; --text:#1c2833; --muted:#5d6d7e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:17px; }
+  header { background:var(--blue); color:#fff; padding:12px 16px; position:sticky; top:0; z-index:5; }
+  header h1 { margin:0; font-size:20px; }
+  nav { display:flex; background:#fff; border-bottom:1px solid #d5dbe0; position:sticky; top:48px; z-index:5; }
+  nav button { flex:1; border:0; background:none; padding:12px 1px; font-size:13.5px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav button.on { color:var(--blue); border-bottom-color:var(--blue); font-weight:600; }
+  main { padding:12px; max-width:640px; margin:0 auto; }
+  .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin:0 0 6px; font-size:18px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .bar { height:10px; background:#e3e8ec; border-radius:5px; overflow:hidden; margin:8px 0; }
+  .bar > div { height:100%; background:var(--green); }
+  button.btn { border:0; border-radius:10px; padding:12px 16px; font-size:16px; background:var(--blue); color:#fff; }
+  button.btn.alt { background:#e3e8ec; color:var(--text); }
+  button.btn.green { background:var(--green); }
+  button.btn.red { background:#c0392b; }
+  button.btn:disabled { opacity:.45; }
+  input, select, textarea { font-size:17px; padding:10px; border:1px solid #b8c2cc; border-radius:8px; width:100%; }
+  label { display:block; margin:8px 0 4px; font-size:14px; color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .chips span { display:inline-block; background:#e8f1f8; border-radius:14px; padding:4px 10px; margin:3px; font-size:15px; }
+  .tap { user-select:none; -webkit-user-select:none; touch-action:manipulation; background:var(--blue); color:#fff; border-radius:16px; text-align:center; padding:28px 10px; margin:10px 0; }
+  .tap.rest { background:var(--amber); }
+  .tap.done { background:var(--green); }
+  .big { font-size:96px; font-weight:700; line-height:1; }
+  .hist-item { border-top:1px solid #e3e8ec; padding:8px 0; }
+  .hidden { display:none !important; }
+  .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:8px; z-index:20; }
+  footer { text-align:center; font-size:12px; color:var(--muted); padding:16px; }
+</style>
+</head>
+<body>
+<header><h1>Health Tracking App</h1></header>
+<nav>
+  <button data-tab="today" class="on">Today</button>
+  <button data-tab="spiro">Spirometer</button>
+  <button data-tab="vitals">Vitals</button>
+  <button data-tab="history">History</button>
+  <button data-tab="plans">Plans</button>
+  <button data-tab="data">Data</button>
+</nav>
+<main>
+  <!-- TODAY -->
+  <section id="tab-today"></section>
+
+  <!-- SPIROMETER -->
+  <section id="tab-spiro" class="hidden">
+    <div class="card">
+      <h2>Spirometer sitting</h2>
+      <div id="spiroHour" class="muted"></div>
+      <div class="bar"><div id="spiroBar"></div></div>
+      <label for="spiroScore">Score for this breath (mL on the gauge)</label>
+      <div class="row">
+        <input id="spiroScore" type="number" inputmode="numeric" step="50" min="0" style="flex:1">
+        <button class="btn" id="spiroAdd">Add breath</button>
+      </div>
+      <div class="row" style="margin-top:8px" id="spiroQuick"></div>
+      <div class="chips" id="spiroCurrent" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn green" id="spiroSave" disabled>Save sitting</button>
+        <button class="btn alt" id="spiroUndo" disabled>Remove last</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Today's sittings</h2>
+      <div id="spiroToday"></div>
+    </div>
+  </section>
+
+  <!-- VITALS -->
+  <section id="tab-vitals" class="hidden">
+    <div class="card">
+      <h2>Vital signs</h2>
+      <p class="muted" style="margin:0">Fill in only what you measured. Leave the rest blank.</p>
+      <label for="vDate">Date (YYYY-MM-DD) and time (24-hour HH:MM) taken</label>
+      <div class="row" style="flex-wrap:nowrap">
+        <input id="vDate" class="vWhen" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" style="flex:3">
+        <input id="vTime" class="vWhen" inputmode="numeric" placeholder="HH:MM" maxlength="5" style="flex:2">
+        <button class="btn alt" id="vNow">Now</button>
+      </div>
+      <div class="muted" id="vWhenHint"></div>
+      <label>Blood pressure (mmHg), systolic / diastolic</label>
+      <div class="row" style="flex-wrap:nowrap">
+        <input id="vSys" type="number" inputmode="numeric" min="40" max="300" placeholder="e.g. 120">
+        <span style="font-size:22px">/</span>
+        <input id="vDia" type="number" inputmode="numeric" min="20" max="200" placeholder="e.g. 80">
+      </div>
+      <div class="grid2">
+        <div><label for="vPulse">Pulse (beats/min)</label><input id="vPulse" type="number" inputmode="numeric" min="20" max="250"></div>
+        <div><label for="vTemp">Temperature (<span id="vTempU"></span>)</label><input id="vTemp" type="number" inputmode="decimal" step="0.1"></div>
+        <div><label for="vWeight">Weight (<span id="vWeightU"></span>)</label><input id="vWeight" type="number" inputmode="decimal" step="0.1" min="0"></div>
+        <div><label for="vUnits">Units</label>
+          <select id="vUnits">
+            <option value="F|lb">°F and lb</option>
+            <option value="C|kg">°C and kg</option>
+            <option value="F|kg">°F and kg</option>
+            <option value="C|lb">°C and lb</option>
+          </select></div>
+      </div>
+      <label for="vNote">Note (optional)</label>
+      <input id="vNote" placeholder="e.g. after walk, left arm, from clinic notes">
+      <div class="row" style="margin-top:10px">
+        <button class="btn green" id="vSave">Save reading</button>
+        <button class="btn alt" id="vClear">Clear</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Recent readings</h2>
+      <div id="vRecent"></div>
+    </div>
+  </section>
+
+  <!-- COUNTER (opened from Today) -->
+  <section id="tab-counter" class="hidden">
+    <div class="card">
+      <h2 id="cName"></h2>
+      <div class="muted" id="cTarget"></div>
+      <div class="row" style="margin-top:8px">
+        <label style="margin:0">Mode</label>
+        <select id="cMode" style="width:auto">
+          <option value="tap">Tap for each rep</option>
+          <option value="auto">Auto count (spoken pace)</option>
+        </select>
+        <label style="margin:0"><input type="checkbox" id="cVoice" style="width:auto" checked> Speak</label>
+      </div>
+      <div class="tap" id="cTap">
+        <div id="cSetLbl" style="font-size:20px">Set 1 of 3</div>
+        <div class="big" id="cRep">0</div>
+        <div id="cHint" style="font-size:16px">Tap anywhere here for each rep</div>
+      </div>
+      <div class="row">
+        <button class="btn" id="cStart">Start</button>
+        <button class="btn alt" id="cMinus">−1 rep</button>
+        <button class="btn alt" id="cSkipRest" disabled>Skip rest</button>
+        <button class="btn red" id="cStop">Finish / Exit</button>
+      </div>
+      <div class="muted" style="margin-top:8px" id="cSets"></div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="tab-history" class="hidden">
+    <div class="card">
+      <h2>History</h2>
+      <div id="histList"></div>
+    </div>
+  </section>
+
+  <!-- PLANS -->
+  <section id="tab-plans" class="hidden">
+    <div class="card">
+      <h2>Spirometer goal</h2>
+      <label for="pSpiroGoal">Breaths per hour</label>
+      <input id="pSpiroGoal" type="number" min="1" inputmode="numeric">
+    </div>
+    <div class="card">
+      <h2>Exercises</h2>
+      <div id="planList"></div>
+      <button class="btn" id="pNew" style="margin-top:8px">Add exercise</button>
+    </div>
+    <div class="card hidden" id="pForm">
+      <h2 id="pFormTitle">Edit exercise</h2>
+      <label>Name</label><input id="fName">
+      <div class="grid2">
+        <div><label>Reps per set</label><input id="fReps" type="number" min="1" inputmode="numeric"></div>
+        <div><label>Sets</label><input id="fSets" type="number" min="1" inputmode="numeric"></div>
+        <div><label>Times per day</label><input id="fPerDay" type="number" min="1" inputmode="numeric"></div>
+        <div><label>Rest between sets (sec)</label><input id="fRest" type="number" min="0" inputmode="numeric"></div>
+        <div><label>Days per week (min)</label><input id="fWkMin" type="number" min="0" max="7" inputmode="numeric"></div>
+        <div><label>Days per week (max)</label><input id="fWkMax" type="number" min="0" max="7" inputmode="numeric"></div>
+        <div><label>Auto-count pace (sec/rep)</label><input id="fPace" type="number" min="1" step="0.5" inputmode="decimal"></div>
+        <div><label>Band / resistance</label><input id="fBand" placeholder="e.g. red band"></div>
+      </div>
+      <label>Instructions / notes</label><textarea id="fNotes" rows="4"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn green" id="fSave">Save</button>
+        <button class="btn alt" id="fCancel">Cancel</button>
+        <button class="btn red" id="fDelete">Delete</button>
+      </div>
+    </div>
+  </section>
+  <!-- DATA -->
+  <section id="tab-data" class="hidden">
+    <div class="card">
+      <h2>Backup and export</h2>
+      <p class="muted">Your data lives only in this browser, tied to the exact address this page was opened from.
+        A new copy of the app opened from a different file or address starts empty. Download a backup
+        before switching to a new version, then restore it in the new one.</p>
+      <div id="bkLast" style="margin-bottom:8px"></div>
+      <div class="row">
+        <button class="btn" id="bkJson">Download backup (JSON)</button>
+        <button class="btn alt" id="bkCsv">Export log (CSV)</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Restore from a backup</h2>
+      <button class="btn green" id="bkRestore" style="width:100%;font-size:19px;padding:16px">Restore from backup file…</button>
+      <input type="file" id="bkFile" accept=".json,application/json" class="hidden">
+      <p class="muted">Restoring adds anything in the backup that isn't already here. It never deletes or overwrites entries,
+        so it is safe to restore the same backup twice.</p>
+    </div>
+    <div class="card">
+      <h2>About this copy</h2>
+      <div class="muted" id="dataInfo"></div>
+    </div>
+  </section>
+  <footer>Created by Claude (Opus 5.5), 19 Dec 2026 · v04</footer>
+</main>
+
+<script>
+"use strict";
+const KEY = "therapyTracker.v1";
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function defaults() {
+  return {
+    settings: { spiroGoalPerHour: 10 },
+    exercises: [{
+      id: uid(), name: "Seated Elbow Flexion with Self-Anchored Resistance",
+      reps: 10, sets: 3, perDay: 1, weekMin: 3, weekMax: 5, restSec: 60, pace: 3,
+      band: "", notes: "Instructions to be added from handout."
+    }],
+    log: []
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || defaults(); } catch { S = defaults(); }
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+// v02: fill in settings added after v01 without touching existing data
+function upgrade() {
+  S.settings ||= {}; S.exercises ||= []; S.log ||= [];
+  S.settings.spiroGoalPerHour ||= 10;
+  S.settings.tempUnit ||= "F";
+  S.settings.weightUnit ||= "lb";
+}
+upgrade();
+save();
+
+function toast(msg) {
+  document.querySelectorAll(".toast").forEach(x => x.remove());
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+}
+
+// ---------- date helpers ----------
+const dayKey = d => { d = new Date(d); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const fmtTime = ts => { const d = new Date(ts); return String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0"); };
+const fmtDay = k => k; // already YYYY-MM-DD
+const fmtDT = ts => dayKey(ts) + " " + fmtTime(ts);
+function weekStart(d = new Date()) { // Monday
+  const x = new Date(d); x.setHours(0,0,0,0); const wd = (x.getDay() + 6) % 7; x.setDate(x.getDate() - wd); return x;
+}
+const isToday = ts => dayKey(ts) === dayKey(Date.now());
+function thisHourBreaths() {
+  const h = new Date(); h.setMinutes(0,0,0);
+  return S.log.filter(e => e.type === "spiro" && e.ts >= h.getTime()).reduce((n, e) => n + e.scores.length, 0);
+}
+function exStats(ex) {
+  const done = S.log.filter(e => e.type === "exercise" && e.exId === ex.id && e.complete);
+  const today = done.filter(e => isToday(e.ts)).length;
+  const ws = weekStart().getTime();
+  const days = new Set(done.filter(e => e.ts >= ws).map(e => dayKey(e.ts))).size;
+  return { today, days };
+}
+
+// ---------- tabs ----------
+let curTab = "today";
+function showTab(t) {
+  if (curTab === "counter" && t !== "counter") stopCounter(false);
+  curTab = t;
+  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + t));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  ({ today: renderToday, spiro: renderSpiro, vitals: renderVitals, history: renderHistory, plans: renderPlans, data: renderData })[t]?.();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ---------- TODAY ----------
+function renderToday() {
+  const goal = S.settings.spiroGoalPerHour, n = thisHourBreaths();
+  const todayBreaths = S.log.filter(e => e.type === "spiro" && isToday(e.ts)).reduce((a, e) => a + e.scores.length, 0);
+  let html = "";
+  const lb = S.settings.lastBackup || 0;
+  if (S.log.length && Date.now() - lb > 7 * 86400000)
+    html += `<div class="card" style="border-left:6px solid var(--amber)"><b>Time for a backup</b>
+      <div class="muted">${lb ? "Last backup " + fmtDT(lb) : "No backup downloaded yet"}. Your data is only on this device.</div>
+      <button class="btn" style="margin-top:8px" onclick="showTab('data')">Go to Data</button></div>`;
+  html += `<div class="card"><h2>Incentive spirometer</h2>
+    <div>This hour: <b>${n}</b> of ${goal} breaths</div>
+    <div class="bar"><div style="width:${Math.min(100, n / goal * 100)}%"></div></div>
+    <div class="muted">Today so far: ${todayBreaths} breaths</div>
+    <button class="btn" style="margin-top:8px" onclick="showTab('spiro')">Log a sitting</button></div>`;
+  const lastV = S.log.filter(e => e.type === "vitals").sort((a, b) => b.ts - a.ts)[0];
+  html += `<div class="card"><h2>Vital signs</h2>
+    <div class="muted">${lastV ? "Last reading " + fmtDT(lastV.ts) : "No readings yet."}</div>
+    ${lastV ? `<div>${esc(vitalsText(lastV))}</div>` : ""}
+    <button class="btn" style="margin-top:8px" onclick="showTab('vitals')">Record vitals</button></div>`;
+  for (const ex of S.exercises) {
+    const st = exStats(ex);
+    const dayDone = st.today >= ex.perDay;
+    html += `<div class="card"><h2>${esc(ex.name)}</h2>
+      <div class="muted">${ex.reps} reps × ${ex.sets} sets, ${ex.perDay}× daily, ${ex.weekMin}–${ex.weekMax} days/week${ex.band ? " · " + esc(ex.band) : ""}</div>
+      <div style="margin-top:6px">Today: <b>${st.today}</b> of ${ex.perDay} ${dayDone ? "✅" : ""}</div>
+      <div>This week: <b>${st.days}</b> day${st.days === 1 ? "" : "s"} (goal ${ex.weekMin}–${ex.weekMax}) ${st.days >= ex.weekMin ? "✅" : ""}</div>
+      <div class="bar"><div style="width:${Math.min(100, st.days / ex.weekMin * 100)}%"></div></div>
+      ${ex.notes ? `<details><summary class="muted">Instructions</summary><p style="white-space:pre-wrap">${esc(ex.notes)}</p></details>` : ""}
+      <button class="btn" style="margin-top:8px" onclick="openCounter('${ex.id}')">Start counter</button></div>`;
+  }
+  $("tab-today").innerHTML = html;
+}
+
+// ---------- SPIROMETER ----------
+let sitting = [];
+function lastScores() {
+  const all = S.log.filter(e => e.type === "spiro").flatMap(e => e.scores);
+  return [...new Set(all.slice(-20).reverse())].slice(0, 4);
+}
+function renderSpiro() {
+  const goal = S.settings.spiroGoalPerHour, n = thisHourBreaths();
+  $("spiroHour").textContent = `This hour: ${n} of ${goal} breaths saved` + (sitting.length ? ` (+${sitting.length} in this sitting)` : "");
+  $("spiroBar").style.width = Math.min(100, (n + sitting.length) / goal * 100) + "%";
+  $("spiroCurrent").innerHTML = sitting.map((s, i) => `<span>#${i + 1}: ${s}</span>`).join("");
+  $("spiroSave").disabled = $("spiroUndo").disabled = !sitting.length;
+  $("spiroQuick").innerHTML = lastScores().map(s => `<button class="btn alt" onclick="addBreath(${s})">${s}</button>`).join("")
+    + (lastScores().length ? `<span class="muted">tap a recent score</span>` : "");
+  const today = S.log.filter(e => e.type === "spiro" && isToday(e.ts)).reverse();
+  $("spiroToday").innerHTML = today.length ? today.map(e =>
+    `<div class="hist-item">${fmtTime(e.ts)}: ${e.scores.length} breaths · best ${Math.max(...e.scores)} · ${e.scores.join(", ")}</div>`).join("")
+    : `<div class="muted">None yet today.</div>`;
+}
+function addBreath(v) {
+  v = Number(v);
+  if (!(v >= 0) || $("spiroScore").value === "" && arguments.length === 0) return;
+  sitting.push(v); $("spiroScore").value = ""; renderSpiro(); $("spiroScore").focus();
+}
+$("spiroAdd").onclick = () => { if ($("spiroScore").value !== "") addBreath($("spiroScore").value); };
+$("spiroScore").addEventListener("keydown", e => { if (e.key === "Enter") $("spiroAdd").click(); });
+$("spiroUndo").onclick = () => { sitting.pop(); renderSpiro(); };
+$("spiroSave").onclick = () => {
+  S.log.push({ id: uid(), type: "spiro", ts: Date.now(), scores: sitting.slice() });
+  save(); sitting = []; renderSpiro(); toast("Sitting saved");
+};
+
+// ---------- VITALS ----------
+const numOrNull = v => (v === "" || v == null || !isFinite(Number(v))) ? null : Number(v);
+function vitalsText(e) {
+  const p = [];
+  if (e.sys != null || e.dia != null) p.push(`BP ${e.sys ?? "?"}/${e.dia ?? "?"}`);
+  if (e.pulse != null) p.push(`pulse ${e.pulse}`);
+  if (e.temp != null) p.push(`temp ${e.temp}°${e.tempUnit || "F"}`);
+  if (e.weight != null) p.push(`weight ${e.weight} ${e.weightUnit || "lb"}`);
+  if (e.note) p.push(`"${e.note}"`);
+  return p.join(" · ");
+}
+let vWhenEdited = false;
+function setVitalsNow() { vWhenEdited = false; $("vDate").value = dayKey(Date.now()); $("vTime").value = fmtTime(Date.now()); $("vWhenHint").textContent = "Automatic: current time"; }
+// parse YYYY-MM-DD + HH:MM (local time); NaN if invalid
+function parseWhen(ds, tm) {
+  const a = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(ds.trim()), b = /^(\d{1,2}):(\d{2})$/.exec(tm.trim());
+  if (!a || !b) return NaN;
+  const [y, mo, d, h, mi] = [a[1], a[2], a[3], b[1], b[2]].map(Number);
+  if (h > 23 || mi > 59) return NaN;
+  const dt = new Date(y, mo - 1, d, h, mi);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d ? dt.getTime() : NaN;
+}
+function renderVitals() {
+  if (!vWhenEdited) setVitalsNow();
+  $("vUnits").value = S.settings.tempUnit + "|" + S.settings.weightUnit;
+  $("vTempU").textContent = "°" + S.settings.tempUnit;
+  $("vWeightU").textContent = S.settings.weightUnit;
+  const list = S.log.filter(e => e.type === "vitals").sort((a, b) => b.ts - a.ts).slice(0, 10);
+  $("vRecent").innerHTML = list.length ? list.map(e =>
+    `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>
+      <b>${fmtDT(e.ts)}</b>${e.manual ? ' <span class="muted">(entered later)</span>' : ""}
+      <div>${esc(vitalsText(e))}</div></div>
+      <button class="btn alt" onclick="delVitals('${e.id}')">Delete</button></div>`).join("")
+    : `<div class="muted">No readings yet.</div>`;
+}
+document.querySelectorAll(".vWhen").forEach(i => i.addEventListener("input", () => { vWhenEdited = true; $("vWhenHint").textContent = "Manual date/time"; }));
+$("vNow").onclick = setVitalsNow;
+$("vUnits").onchange = () => {
+  const [t, w] = $("vUnits").value.split("|");
+  S.settings.tempUnit = t; S.settings.weightUnit = w; save(); renderVitals();
+};
+function clearVitals() { for (const f of ["vSys", "vDia", "vPulse", "vTemp", "vWeight", "vNote"]) $(f).value = ""; setVitalsNow(); }
+$("vClear").onclick = () => { clearVitals(); renderVitals(); };
+$("vSave").onclick = () => {
+  const e = { id: uid(), type: "vitals",
+    sys: numOrNull($("vSys").value), dia: numOrNull($("vDia").value),
+    pulse: numOrNull($("vPulse").value), temp: numOrNull($("vTemp").value), weight: numOrNull($("vWeight").value),
+    tempUnit: S.settings.tempUnit, weightUnit: S.settings.weightUnit, note: $("vNote").value.trim() };
+  if ([e.sys, e.dia, e.pulse, e.temp, e.weight].every(v => v == null) && !e.note) { toast("Enter at least one reading"); return; }
+  if ((e.sys == null) !== (e.dia == null)) { toast("Blood pressure needs both numbers (or neither)"); return; }
+  if (vWhenEdited) {
+    const t = parseWhen($("vDate").value, $("vTime").value);
+    if (!isFinite(t)) { toast("Use date YYYY-MM-DD and time HH:MM (24-hour)"); return; }
+    if (t > Date.now() + 5 * 60000) { toast("That date/time is in the future"); return; }
+    e.ts = t; e.manual = true;
+  } else e.ts = Date.now();
+  if (e.temp == null) delete e.tempUnit;
+  if (e.weight == null) delete e.weightUnit;
+  if (!e.note) delete e.note;
+  S.log.push(e); save(); clearVitals(); renderVitals(); toast("Reading saved");
+};
+let vDelArmed = { id: null, t: 0 };
+function delVitals(id) {
+  if (vDelArmed.id !== id || Date.now() - vDelArmed.t > 5000) { vDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); return; }
+  S.log = S.log.filter(e => e.id !== id); vDelArmed = { id: null, t: 0 }; save(); renderVitals(); toast("Reading deleted");
+}
+
+// ---------- COUNTER ----------
+const C = { ex: null, set: 1, rep: 0, done: [], state: "idle", timer: null, restLeft: 0, wake: null, startTs: 0 };
+function speak(text) {
+  if (!$("cVoice").checked || !("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(String(text)); u.rate = 1.1; speechSynthesis.speak(u);
+}
+async function keepAwake(on) {
+  try {
+    if (on && "wakeLock" in navigator && !C.wake) C.wake = await navigator.wakeLock.request("screen");
+    if (!on && C.wake) { await C.wake.release(); C.wake = null; }
+  } catch { /* not supported or denied: ignore */ }
+}
+function openCounter(id) {
+  C.ex = S.exercises.find(e => e.id === id); if (!C.ex) return;
+  Object.assign(C, { set: 1, rep: 0, done: [], state: "idle", startTs: 0 });
+  clearInterval(C.timer);
+  $("cName").textContent = C.ex.name;
+  $("cTarget").textContent = `${C.ex.reps} reps × ${C.ex.sets} sets · rest ${C.ex.restSec}s · auto pace ${C.ex.pace}s/rep`;
+  curTab = "counter";
+  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-counter"));
+  document.querySelectorAll("nav button").forEach(b => b.classList.remove("on"));
+  renderCounter(); keepAwake(true);
+}
+function renderCounter() {
+  const ex = C.ex, tap = $("cTap");
+  tap.classList.toggle("rest", C.state === "rest");
+  tap.classList.toggle("done", C.state === "done");
+  $("cSetLbl").textContent = C.state === "done" ? "All sets complete" : `Set ${C.set} of ${ex.sets}`;
+  $("cRep").textContent = C.state === "rest" ? C.restLeft : C.rep;
+  const auto = $("cMode").value === "auto";
+  $("cHint").textContent = C.state === "rest" ? "Rest (seconds left)"
+    : C.state === "done" ? "Saved. Nice work!"
+    : auto ? (C.state === "running" ? "Counting… tap Pause to pause" : "Press Start to begin counting")
+    : "Tap anywhere here for each rep";
+  $("cStart").textContent = auto && C.state === "running" ? "Pause" : "Start";
+  $("cStart").disabled = !auto || C.state === "rest" || C.state === "done";
+  $("cSkipRest").disabled = C.state !== "rest";
+  $("cMinus").disabled = C.rep === 0 || C.state === "rest" || C.state === "done";
+  $("cSets").textContent = C.done.length ? "Completed sets: " + C.done.map((r, i) => `#${i + 1}: ${r} reps`).join(", ") : "";
+}
+function countRep() {
+  if (C.state === "rest" || C.state === "done") return;
+  if (!C.startTs) C.startTs = Date.now();
+  C.rep++; speak(C.rep);
+  if (C.rep >= C.ex.reps) finishSet(); else renderCounter();
+}
+function finishSet() {
+  clearInterval(C.timer);
+  C.done.push(C.rep);
+  if (C.set >= C.ex.sets) {
+    C.state = "done"; logExercise(true); setTimeout(() => speak("All sets complete. Great job."), 600);
+    renderCounter(); return;
+  }
+  setTimeout(() => speak(`Set ${C.set} done. Rest.`), 600);
+  C.state = "rest"; C.restLeft = C.ex.restSec; C.rep = 0;
+  C.timer = setInterval(() => {
+    C.restLeft--;
+    if (C.restLeft <= 3 && C.restLeft > 0) speak(C.restLeft);
+    if (C.restLeft <= 0) nextSet(); else renderCounter();
+  }, 1000);
+  renderCounter();
+}
+function nextSet() {
+  clearInterval(C.timer);
+  C.set++; C.rep = 0; C.state = "idle";
+  speak(`Set ${C.set}. ` + ($("cMode").value === "auto" ? "Press start." : "Begin."));
+  renderCounter();
+}
+function logExercise(complete) {
+  if (!C.done.length && !C.rep) return;
+  const sets = C.done.slice(); if (!complete && C.rep) sets.push(C.rep);
+  S.log.push({ id: uid(), type: "exercise", exId: C.ex.id, name: C.ex.name, ts: C.startTs || Date.now(),
+               sets, target: { reps: C.ex.reps, sets: C.ex.sets }, complete });
+  save();
+}
+function stopCounter(goToday = true) {
+  clearInterval(C.timer); keepAwake(false);
+  if (C.ex && C.state !== "done" && (C.done.length || C.rep)) { logExercise(false); toast("Partial session saved"); }
+  Object.assign(C, { state: "idle", ex: null, done: [], rep: 0, startTs: 0 });
+  curTab = "today";
+  if (goToday) showTab("today");
+}
+$("cTap").addEventListener("pointerdown", e => { e.preventDefault(); if ($("cMode").value === "tap") countRep(); });
+$("cStart").onclick = () => {
+  if (C.state === "running") { clearInterval(C.timer); C.state = "idle"; renderCounter(); return; }
+  C.state = "running"; if (!C.startTs) C.startTs = Date.now();
+  const pace = Math.max(1, Number(C.ex.pace) || 3) * 1000;
+  speak("Ready"); C.timer = setInterval(countRep, pace); renderCounter();
+};
+$("cMinus").onclick = () => { if (C.rep > 0) { C.rep--; renderCounter(); } };
+$("cSkipRest").onclick = nextSet;
+$("cStop").onclick = () => stopCounter(true);
+$("cMode").onchange = () => { if (C.state === "running") { clearInterval(C.timer); C.state = "idle"; } renderCounter(); };
+
+// ---------- HISTORY ----------
+function renderHistory() {
+  const byDay = {};
+  for (const e of S.log) (byDay[dayKey(e.ts)] ||= []).push(e);
+  const days = Object.keys(byDay).sort().reverse();
+  $("histList").innerHTML = days.length ? days.map(k => {
+    const items = byDay[k].sort((a, b) => a.ts - b.ts);
+    const breaths = items.filter(e => e.type === "spiro").flatMap(e => e.scores);
+    return `<div class="hist-item"><b>${fmtDay(k)}</b>
+      ${breaths.length ? `<div class="muted">Spirometer: ${breaths.length} breaths, best ${Math.max(...breaths)}, average ${Math.round(breaths.reduce((a, b) => a + b, 0) / breaths.length)}</div>` : ""}
+      ${items.map(e => e.type === "spiro"
+        ? `<div>${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}</div>`
+        : e.type === "vitals"
+        ? `<div>${fmtTime(e.ts)} · Vitals: ${esc(vitalsText(e))}</div>`
+        : `<div>${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}</div>`).join("")}
+      </div>`;
+  }).join("") : `<div class="muted">Nothing logged yet.</div>`;
+}
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+$("bkJson").onclick = () => {
+  S.settings.lastBackup = Date.now(); save();
+  download(`health-backup-${dayKey(Date.now())}-${fmtTime(Date.now()).replace(":", "")}.json`, JSON.stringify(S, null, 2), "application/json");
+  renderData(); toast("Backup downloaded");
+};
+function renderData() {
+  const lb = S.settings.lastBackup;
+  $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
+  const n = t => S.log.filter(e => e.type === t).length;
+  $("dataInfo").innerHTML = `Version v04<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+    Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
+    <span id="persistInfo"></span>`;
+  if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
+    const el = $("persistInfo"); if (el) el.textContent = p ? "Browser has agreed to keep this data." : "Browser may clear this data if space runs low. Keep backups.";
+  }).catch(() => {});
+}
+$("bkCsv").onclick = () => {
+  const rows = [["date", "time", "type", "name", "details", "complete",
+                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note"]];
+  const blank = Array(8).fill("");
+  for (const e of [...S.log].sort((a, b) => a.ts - b.ts)) rows.push(e.type === "vitals"
+    ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Vital signs", vitalsText(e), "",
+       e.sys ?? "", e.dia ?? "", e.pulse ?? "", e.temp ?? "", e.temp != null ? e.tempUnit || "F" : "",
+       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || ""]
+    : [dayKey(e.ts), fmtTime(e.ts), e.type,
+    e.type === "spiro" ? "Incentive spirometer" : e.name,
+    e.type === "spiro" ? e.scores.join(" ") : e.sets.join(" ") + ` (target ${e.target.sets}x${e.target.reps})`,
+    e.type === "spiro" ? "" : e.complete ? "yes" : "no", ...blank]);
+  download(`health-log-${dayKey(Date.now())}.csv`, rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
+};
+$("bkFile").onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!Array.isArray(d.exercises) || !Array.isArray(d.log) || !d.settings) throw new Error("bad file");
+    const added = mergeBackup(d); save();
+    toast(`Restored: ${added.log} entries and ${added.ex} plans added`); renderData();
+  } catch { toast("That file is not a valid backup"); }
+  ev.target.value = "";
+};
+$("bkRestore").onclick = () => $("bkFile").click();
+// Add what the backup has and this copy doesn't. Never deletes or overwrites.
+function mergeBackup(d) {
+  const fresh = !S.log.length; // brand-new copy: only the starter plan is here
+  if (fresh && d.exercises.length) S.exercises = S.exercises.filter(x => d.exercises.some(y => y.id === x.id) || !d.exercises.some(y => y.name === x.name));
+  const exIds = new Set(S.exercises.map(x => x.id)), logIds = new Set(S.log.map(e => e.id));
+  let ex = 0, log = 0;
+  for (const x of d.exercises) if (x && x.id && !exIds.has(x.id)) { S.exercises.push(x); exIds.add(x.id); ex++; }
+  for (const e of d.log) if (e && e.id && e.ts && !logIds.has(e.id)) { S.log.push(e); logIds.add(e.id); log++; }
+  if (fresh && d.settings) for (const k of ["spiroGoalPerHour", "tempUnit", "weightUnit"]) if (d.settings[k]) S.settings[k] = d.settings[k];
+  upgrade();
+  return { ex, log };
+}
+// ask the browser not to evict our data (supported in Chrome and Firefox; harmless if refused)
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// ---------- PLANS ----------
+let editing = null;
+function renderPlans() {
+  $("pSpiroGoal").value = S.settings.spiroGoalPerHour;
+  $("planList").innerHTML = S.exercises.map(ex =>
+    `<div class="hist-item row" style="justify-content:space-between"><div><b>${esc(ex.name)}</b>
+      <div class="muted">${ex.reps}×${ex.sets}, ${ex.perDay}×/day, ${ex.weekMin}–${ex.weekMax} days/wk</div></div>
+      <button class="btn alt" onclick="editEx('${ex.id}')">Edit</button></div>`).join("") || `<div class="muted">No exercises yet.</div>`;
+  $("pForm").classList.add("hidden");
+}
+$("pSpiroGoal").onchange = () => { const v = Number($("pSpiroGoal").value); if (v > 0) { S.settings.spiroGoalPerHour = v; save(); toast("Goal saved"); } };
+const F = { fName: "name", fReps: "reps", fSets: "sets", fPerDay: "perDay", fRest: "restSec", fWkMin: "weekMin", fWkMax: "weekMax", fPace: "pace", fBand: "band", fNotes: "notes" };
+const NUM = ["reps", "sets", "perDay", "restSec", "weekMin", "weekMax", "pace"];
+function editEx(id) {
+  editing = id;
+  const ex = S.exercises.find(e => e.id === id) || { name: "", reps: 10, sets: 3, perDay: 1, restSec: 60, weekMin: 3, weekMax: 5, pace: 3, band: "", notes: "" };
+  for (const [f, k] of Object.entries(F)) $(f).value = ex[k];
+  $("pFormTitle").textContent = id ? "Edit exercise" : "New exercise";
+  $("fDelete").classList.toggle("hidden", !id);
+  $("pForm").classList.remove("hidden"); $("pForm").scrollIntoView({ behavior: "smooth" });
+}
+$("pNew").onclick = () => editEx(null);
+$("fCancel").onclick = () => $("pForm").classList.add("hidden");
+$("fSave").onclick = () => {
+  const obj = {};
+  for (const [f, k] of Object.entries(F)) obj[k] = NUM.includes(k) ? Number($(f).value) : $(f).value.trim();
+  if (!obj.name) { toast("Please enter a name"); return; }
+  if (editing) Object.assign(S.exercises.find(e => e.id === editing), obj);
+  else S.exercises.push({ id: uid(), ...obj });
+  save(); renderPlans(); toast("Saved");
+};
+let delArmed = 0;
+$("fDelete").onclick = () => {
+  if (Date.now() - delArmed > 5000) { delArmed = Date.now(); toast("Tap Delete again to confirm"); return; }
+  S.exercises = S.exercises.filter(e => e.id !== editing); save(); renderPlans(); toast("Deleted (history kept)");
+};
+
+// refresh hourly tally while app is open
+setInterval(() => { if (curTab === "today") renderToday(); if (curTab === "spiro") renderSpiro();
+  if (curTab === "vitals" && !vWhenEdited) setVitalsNow(); }, 60000);
+renderToday();
+</script>
+</body>
+</html>
