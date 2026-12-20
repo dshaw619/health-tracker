@@ -7,6 +7,7 @@
   v04 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
   v05 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
   v06 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
+  v07 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
 
   CHANGE LOG
   v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
@@ -60,6 +61,18 @@
                       "Done" hides them again, so normal viewing stays uncluttered.
                     - Deleted entry ids are remembered (S.deleted), so restoring an older
                       backup does not bring deleted test entries back.
+  v07  20 Dec 2026  Walks tab.
+                    - Log a walk: date/time (automatic, editable), description, optional
+                      distance in feet.
+                    - Saved walks dropdown: each new description is remembered and offered
+                      next time; picking one fills in its last known distance. Saved walks
+                      can be removed from the dropdown (past walks are kept).
+                    - Recent walks list with Edit: change description, distance or time
+                      later. When a distance is added, offers to fill it in on earlier
+                      walks with the same description that have no distance.
+                    - Today shows walks and feet today; History, CSV (distance_ft column)
+                      and Delete in History cover walks. Backups merge saved walks.
+                    - Tab bar tightened to fit seven tabs on a phone.
                     - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
                       same web address is picked up automatically.
 -->
@@ -75,8 +88,8 @@
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:17px; }
   header { background:var(--blue); color:#fff; padding:12px 16px; position:sticky; top:0; z-index:5; }
   header h1 { margin:0; font-size:20px; }
-  nav { display:flex; background:#fff; border-bottom:1px solid #d5dbe0; position:sticky; top:48px; z-index:5; }
-  nav button { flex:1; border:0; background:none; padding:12px 1px; font-size:13.5px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav { display:flex; overflow-x:auto; background:#fff; border-bottom:1px solid #d5dbe0; position:sticky; top:48px; z-index:5; }
+  nav button { flex:1 1 auto; white-space:nowrap; border:0; background:none; padding:12px 3px; font-size:13px; color:var(--muted); border-bottom:3px solid transparent; }
   nav button.on { color:var(--blue); border-bottom-color:var(--blue); font-weight:600; }
   main { padding:12px; max-width:640px; margin:0 auto; }
   .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
@@ -116,6 +129,7 @@
   <button data-tab="today" class="on">Today</button>
   <button data-tab="spiro">Spirometer</button>
   <button data-tab="vitals">Vitals</button>
+  <button data-tab="walks">Walks</button>
   <button data-tab="history">History</button>
   <button data-tab="plans">Plans</button>
   <button data-tab="data">Data</button>
@@ -210,6 +224,39 @@
       <label for="aMsg">Message to show</label>
       <input id="aMsg" placeholder="e.g. Hold Metoprolol">
       <button class="btn" id="aAdd" style="margin-top:10px">Add limit</button>
+    </div>
+  </section>
+
+  <!-- WALKS -->
+  <section id="tab-walks" class="hidden">
+    <div class="card">
+      <h2 id="wTitle">Log a walk</h2>
+      <label for="wDate">Date (YYYY-MM-DD) and time (24-hour HH:MM)</label>
+      <div class="row" style="flex-wrap:nowrap">
+        <input id="wDate" class="wWhen" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" style="flex:3">
+        <input id="wTime" class="wWhen" inputmode="numeric" placeholder="HH:MM" maxlength="5" style="flex:2">
+        <button class="btn alt" id="wNow">Now</button>
+      </div>
+      <div class="muted" id="wWhenHint"></div>
+      <label for="wPick">Saved walks</label>
+      <select id="wPick"></select>
+      <label for="wDesc">Description</label>
+      <input id="wDesc" placeholder="e.g. to the bathroom, indoor loop, around the block">
+      <label for="wFt">Distance in feet (optional)</label>
+      <input id="wFt" type="number" inputmode="numeric" min="0" step="1">
+      <div class="row" style="margin-top:10px">
+        <button class="btn green" id="wSave">Save walk</button>
+        <button class="btn alt" id="wCancel">Clear</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Recent walks</h2>
+      <div id="wRecent"></div>
+    </div>
+    <div class="card">
+      <h2>Saved walks</h2>
+      <p class="muted" style="margin:0">These are offered in the dropdown. Removing one here doesn't delete any past walks.</p>
+      <div id="wRoutes"></div>
     </div>
   </section>
 
@@ -311,7 +358,7 @@
       <div class="muted" id="dataInfo"></div>
     </div>
   </section>
-  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v06</footer>
+  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v07</footer>
 </main>
 
 <div id="alertBox" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
@@ -341,7 +388,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)) || defaults(); } catch { S = def
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 // v02: fill in settings added after v01 without touching existing data
 function upgrade() {
-  S.settings ||= {}; S.exercises ||= []; S.log ||= []; S.deleted ||= [];
+  S.settings ||= {}; S.exercises ||= []; S.log ||= []; S.deleted ||= []; S.walkRoutes ||= [];
   S.settings.spiroGoalPerHour ||= 10;
   S.settings.tempUnit ||= "F";
   S.settings.weightUnit ||= "lb";
@@ -387,7 +434,7 @@ function showTab(t) {
   curTab = t;
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({ today: renderToday, spiro: renderSpiro, vitals: renderVitals, history: renderHistory, plans: renderPlans, data: renderData })[t]?.();
+  ({ today: renderToday, spiro: renderSpiro, vitals: renderVitals, walks: renderWalks, history: renderHistory, plans: renderPlans, data: renderData })[t]?.();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -412,6 +459,11 @@ function renderToday() {
     <div class="muted">${lastV ? "Last reading " + fmtDT(lastV.ts) : "No readings yet."}</div>
     ${lastV ? `<div>${esc(vitalsText(lastV))}</div>` : ""}
     <button class="btn" style="margin-top:8px" onclick="showTab('vitals')">Record vitals</button></div>`;
+  const wToday = S.log.filter(e => e.type === "walk" && isToday(e.ts));
+  const ftToday = wToday.reduce((a, e) => a + (e.ft || 0), 0);
+  html += `<div class="card"><h2>Walks</h2>
+    <div>Today: <b>${wToday.length}</b> walk${wToday.length === 1 ? "" : "s"}${ftToday ? `, <b>${ftToday.toLocaleString()}</b> ft` : ""}</div>
+    <button class="btn" style="margin-top:8px" onclick="showTab('walks')">Log a walk</button></div>`;
   for (const ex of S.exercises) {
     const st = exStats(ex);
     const dayDone = st.today >= ex.perDay;
@@ -582,6 +634,96 @@ function delAlert(id) {
   S.settings.vitalAlerts = S.settings.vitalAlerts.filter(a => a.id !== id); aDelArmed = { id: null, t: 0 }; save(); renderAlerts(); toast("Limit deleted");
 }
 
+// ---------- WALKS ----------
+let wEditId = null, wWhenEdited = false;
+const walkText = e => esc(e.desc) + (e.ft != null ? ` · ${e.ft.toLocaleString()} ft` : "");
+function setWalkNow() { wWhenEdited = false; $("wDate").value = dayKey(Date.now()); $("wTime").value = fmtTime(Date.now()); $("wWhenHint").textContent = "Automatic: current time"; }
+const findRoute = name => S.walkRoutes.find(r => r.name.toLowerCase() === name.trim().toLowerCase());
+function renderWalks() {
+  $("wFill")?.remove();
+  if (!wEditId && !wWhenEdited) setWalkNow();
+  $("wTitle").textContent = wEditId ? "Edit walk" : "Log a walk";
+  $("wSave").textContent = wEditId ? "Save changes" : "Save walk";
+  $("wCancel").textContent = wEditId ? "Cancel edit" : "Clear";
+  const routes = [...S.walkRoutes].sort((a, b) => a.name.localeCompare(b.name));
+  $("wPick").innerHTML = `<option value="">${routes.length ? "Choose a saved walk…" : "None yet: type a description below"}</option>`
+    + routes.map((r, i) => `<option value="${esc(r.name)}">${esc(r.name)}${r.ft != null ? ` (${r.ft} ft)` : ""}</option>`).join("");
+  $("wPick").value = findRoute($("wDesc").value)?.name || "";
+  const list = S.log.filter(e => e.type === "walk").sort((a, b) => b.ts - a.ts).slice(0, 15);
+  $("wRecent").innerHTML = list.length ? list.map(e =>
+    `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>
+      <b>${fmtDT(e.ts)}</b>${e.manual ? ' <span class="muted">(entered later)</span>' : ""}
+      <div>${walkText(e)}${e.ft == null ? ' <span class="muted">(no distance)</span>' : ""}</div></div>
+      <button class="btn alt" onclick="editWalk('${e.id}')">Edit</button></div>`).join("")
+    : `<div class="muted">No walks yet.</div>`;
+  $("wRoutes").innerHTML = routes.length ? routes.map(r =>
+    `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>${esc(r.name)}${r.ft != null ? ` <span class="muted">${r.ft} ft</span>` : ""}</div>
+      <button class="btn alt" onclick="delRoute('${esc(r.name).replace(/'/g, "&#39;")}')">Remove</button></div>`).join("")
+    : `<div class="muted">None yet.</div>`;
+}
+document.querySelectorAll(".wWhen").forEach(i => i.addEventListener("input", () => { wWhenEdited = true; $("wWhenHint").textContent = "Manual date/time"; }));
+$("wNow").onclick = () => { setWalkNow(); };
+$("wPick").onchange = () => {
+  const r = findRoute($("wPick").value); if (!r) return;
+  $("wDesc").value = r.name; $("wFt").value = r.ft ?? "";
+};
+function clearWalk() { wEditId = null; $("wDesc").value = ""; $("wFt").value = ""; setWalkNow(); }
+$("wCancel").onclick = () => { clearWalk(); renderWalks(); };
+function editWalk(id) {
+  const e = S.log.find(x => x.id === id); if (!e) return;
+  wEditId = id; wWhenEdited = true;
+  $("wDate").value = dayKey(e.ts); $("wTime").value = fmtTime(e.ts); $("wWhenHint").textContent = "Editing a saved walk";
+  $("wDesc").value = e.desc; $("wFt").value = e.ft ?? "";
+  renderWalks(); $("tab-walks").scrollIntoView({ behavior: "smooth" });
+}
+let wFillOffer = null;
+$("wSave").onclick = () => {
+  const desc = $("wDesc").value.trim(), ft = numOrNull($("wFt").value);
+  if (!desc) { toast("Please enter a description"); return; }
+  if (ft != null && ft < 0) { toast("Distance can't be negative"); return; }
+  let ts = Date.now(), manual = false;
+  const orig = wEditId && S.log.find(x => x.id === wEditId);
+  if (orig && $("wDate").value === dayKey(orig.ts) && $("wTime").value === fmtTime(orig.ts)) ts = orig.ts; // time not changed
+  else if (wWhenEdited) {
+    ts = parseWhen($("wDate").value, $("wTime").value);
+    if (!isFinite(ts)) { toast("Use date YYYY-MM-DD and time HH:MM (24-hour)"); return; }
+    if (ts > Date.now() + 5 * 60000) { toast("That date/time is in the future"); return; }
+  }
+  const route = findRoute(desc), name = route ? route.name : desc;
+  let e;
+  if (wEditId) {
+    e = S.log.find(x => x.id === wEditId);
+    if (e) { if (ts !== e.ts) e.manual = true; e.ts = ts; e.desc = name; if (ft == null) delete e.ft; else e.ft = ft; }
+  } else {
+    e = { id: uid(), type: "walk", ts, desc: name };
+    if (ft != null) e.ft = ft;
+    if (wWhenEdited) e.manual = true;
+    S.log.push(e);
+  }
+  if (route) { if (ft != null) route.ft = ft; } else S.walkRoutes.push(ft != null ? { name, ft } : { name });
+  save();
+  // offer to fill the same distance into earlier walks of this description that have none
+  const missing = ft != null ? S.log.filter(x => x.type === "walk" && x.desc.toLowerCase() === name.toLowerCase() && x.ft == null) : [];
+  const was = wEditId; clearWalk(); renderWalks();
+  if (missing.length) {
+    wFillOffer = { name, ft, ids: missing.map(x => x.id) };
+    $("wRecent").insertAdjacentHTML("beforebegin", `<div id="wFill" class="hist-item" style="background:#fff8e1;border-radius:8px;padding:10px">
+      ${missing.length} earlier "${esc(name)}" walk${missing.length === 1 ? " has" : "s have"} no distance. Fill in ${ft} ft?
+      <div class="row" style="margin-top:6px"><button class="btn green" onclick="fillWalks(true)">Yes, fill in</button>
+      <button class="btn alt" onclick="fillWalks(false)">No</button></div></div>`);
+  }
+  toast(was ? "Walk updated" : "Walk saved");
+};
+function fillWalks(yes) {
+  if (yes && wFillOffer) { for (const x of S.log) if (wFillOffer.ids.includes(x.id)) x.ft = wFillOffer.ft; save(); toast("Distances filled in"); }
+  wFillOffer = null; renderWalks();
+}
+let rDelArmed = { name: null, t: 0 };
+function delRoute(name) {
+  if (rDelArmed.name !== name || Date.now() - rDelArmed.t > 5000) { rDelArmed = { name, t: Date.now() }; toast("Tap Remove again to confirm"); return; }
+  S.walkRoutes = S.walkRoutes.filter(r => r.name !== name); rDelArmed = { name: null, t: 0 }; save(); renderWalks(); toast("Removed from saved walks");
+}
+
 // ---------- COUNTER ----------
 const C = { ex: null, set: 1, rep: 0, done: [], state: "idle", timer: null, restLeft: 0, wake: null, startTs: 0 };
 function speak(text) {
@@ -712,6 +854,8 @@ function renderHistory() {
         ? `${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}`
         : e.type === "vitals"
         ? `${fmtTime(e.ts)} · Vitals: ${esc(vitalsText(e))}`
+        : e.type === "walk"
+        ? `${fmtTime(e.ts)} · Walk: ${walkText(e)}`
         : `${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}`)).join("")}
       </div>`;
   }).join("") : `<div class="muted">Nothing logged yet.</div>`;
@@ -730,7 +874,7 @@ function renderData() {
   const lb = S.settings.lastBackup;
   $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
   const n = t => S.log.filter(e => e.type === t).length;
-  $("dataInfo").innerHTML = `Version v06<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+  $("dataInfo").innerHTML = `Version v07<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
     Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
     <span id="persistInfo"></span>`;
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
@@ -739,12 +883,14 @@ function renderData() {
 }
 $("bkCsv").onclick = () => {
   const rows = [["date", "time", "type", "name", "details", "complete",
-                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note", "alerts"]];
-  const blank = Array(9).fill("");
+                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note", "alerts", "distance_ft"]];
+  const blank = Array(10).fill("");
   for (const e of [...S.log].sort((a, b) => a.ts - b.ts)) rows.push(e.type === "vitals"
     ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Vital signs", vitalsText(e), "",
        e.sys ?? "", e.dia ?? "", e.pulse ?? "", e.temp ?? "", e.temp != null ? e.tempUnit || "F" : "",
-       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || "", (e.alerts || []).join(" | ")]
+       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || "", (e.alerts || []).join(" | "), ""]
+    : e.type === "walk"
+    ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Walk", e.desc, "", ...Array(9).fill(""), e.ft ?? ""]
     : [dayKey(e.ts), fmtTime(e.ts), e.type,
     e.type === "spiro" ? "Incentive spirometer" : e.name,
     e.type === "spiro" ? e.scores.join(" ") : e.sets.join(" ") + ` (target ${e.target.sets}x${e.target.reps})`,
@@ -773,6 +919,8 @@ function mergeBackup(d) {
   S.deleted = [...gone];
   S.log = S.log.filter(e => !gone.has(e.id)); // deletions made on another device carry over too
   for (const e of d.log) if (e && e.id && e.ts && !logIds.has(e.id) && !gone.has(e.id)) { S.log.push(e); logIds.add(e.id); log++; }
+  if (Array.isArray(d.walkRoutes)) for (const w of d.walkRoutes)
+    if (w && w.name && !findRoute(w.name)) S.walkRoutes.push(w);
   if (fresh && d.settings) for (const k of ["spiroGoalPerHour", "tempUnit", "weightUnit"]) if (d.settings[k]) S.settings[k] = d.settings[k];
   upgrade();
   // alert limits: add any from the backup not already here
@@ -822,7 +970,8 @@ $("fDelete").onclick = () => {
 
 // refresh hourly tally while app is open
 setInterval(() => { if (curTab === "today") renderToday(); if (curTab === "spiro") renderSpiro();
-  if (curTab === "vitals" && !vWhenEdited) setVitalsNow(); }, 60000);
+  if (curTab === "vitals" && !vWhenEdited) setVitalsNow();
+  if (curTab === "walks" && !wWhenEdited && !wEditId) setWalkNow(); }, 60000);
 renderToday();
 </script>
 </body>
