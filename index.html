@@ -5,6 +5,7 @@
   v02 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
   v03 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
   v04 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
+  v05 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
 
   CHANGE LOG
   v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
@@ -40,6 +41,18 @@
   v04  19 Dec 2026  Restore is now a large button ("Restore from backup file") in its own
                     card on the Data tab, instead of the small browser file field.
                     First version intended for GitHub Pages hosting (served as index.html).
+  v05  20 Dec 2026  Vital-sign alerts.
+                    - "Alert limits" card at the bottom of the Vitals tab: each limit is
+                      a reading (pulse, systolic, diastolic, temperature, weight), below or
+                      above a number, and a message (e.g. "Hold Metoprolol").
+                    - Starter limits from Doug's example: pulse below 60 and systolic below
+                      100, "Hold Metoprolol". Editable and deletable.
+                    - After saving a reading that breaks a limit, a full-screen red alert
+                      appears and stays until OK is tapped; the phone vibrates where the
+                      browser supports it. Limits are checked at save time only.
+                    - Alerted readings are marked ⚠ in Recent readings, History and Today,
+                      and the CSV export has an "alerts" column.
+                    - Temperature/weight limits are converted if units are switched.
                     - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
                       same web address is picked up automatically.
 -->
@@ -81,6 +94,12 @@
   .hist-item { border-top:1px solid #e3e8ec; padding:8px 0; }
   .hidden { display:none !important; }
   .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 16px; border-radius:8px; z-index:20; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:30; display:flex; align-items:center; justify-content:center; padding:16px; }
+  .modal > div { background:#c0392b; color:#fff; border-radius:16px; padding:20px; max-width:480px; width:100%; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  .modal h2 { margin:0 0 10px; font-size:26px; }
+  .modal .msg { background:rgba(255,255,255,.15); border-radius:10px; padding:10px; margin:8px 0; font-size:19px; }
+  .modal button { width:100%; margin-top:12px; font-size:20px; padding:16px; background:#fff; color:#c0392b; border:0; border-radius:10px; font-weight:700; }
+  .warn { color:#c0392b; font-weight:600; }
   footer { text-align:center; font-size:12px; color:var(--muted); padding:16px; }
 </style>
 </head>
@@ -162,6 +181,28 @@
     <div class="card">
       <h2>Recent readings</h2>
       <div id="vRecent"></div>
+    </div>
+    <div class="card">
+      <h2>Alert limits</h2>
+      <p class="muted" style="margin:0">After you save a reading, you get a big alert if it breaks any of these.</p>
+      <div id="aList"></div>
+      <h3 style="margin:14px 0 0;font-size:16px">Add a limit</h3>
+      <div class="grid2">
+        <div><label for="aField">Reading</label>
+          <select id="aField">
+            <option value="pulse">Pulse</option>
+            <option value="sys">BP systolic (top)</option>
+            <option value="dia">BP diastolic (bottom)</option>
+            <option value="temp">Temperature</option>
+            <option value="weight">Weight</option>
+          </select></div>
+        <div><label for="aOp">Alert when</label>
+          <select id="aOp"><option value="lt">below</option><option value="gt">above</option></select></div>
+        <div><label for="aVal">Number <span id="aUnit"></span></label><input id="aVal" type="number" inputmode="decimal" step="0.1"></div>
+      </div>
+      <label for="aMsg">Message to show</label>
+      <input id="aMsg" placeholder="e.g. Hold Metoprolol">
+      <button class="btn" id="aAdd" style="margin-top:10px">Add limit</button>
     </div>
   </section>
 
@@ -259,9 +300,13 @@
       <div class="muted" id="dataInfo"></div>
     </div>
   </section>
-  <footer>Created by Claude (Opus 5.5), 19 Dec 2026 · v04</footer>
+  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v05</footer>
 </main>
 
+<div id="alertBox" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
+  <div><h2 id="alertTitle">⚠ Check this reading</h2><div id="alertBody"></div>
+  <button id="alertOk">OK, I've read this</button></div>
+</div>
 <script>
 "use strict";
 const KEY = "therapyTracker.v1";
@@ -289,6 +334,9 @@ function upgrade() {
   S.settings.spiroGoalPerHour ||= 10;
   S.settings.tempUnit ||= "F";
   S.settings.weightUnit ||= "lb";
+  if (!Array.isArray(S.settings.vitalAlerts)) S.settings.vitalAlerts = [
+    { id: "a1", field: "pulse", op: "lt", value: 60, msg: "Hold Metoprolol" },
+    { id: "a2", field: "sys", op: "lt", value: 100, msg: "Hold Metoprolol" }];
 }
 upgrade();
 save();
@@ -407,7 +455,7 @@ function vitalsText(e) {
   if (e.temp != null) p.push(`temp ${e.temp}°${e.tempUnit || "F"}`);
   if (e.weight != null) p.push(`weight ${e.weight} ${e.weightUnit || "lb"}`);
   if (e.note) p.push(`"${e.note}"`);
-  return p.join(" · ");
+  return (e.alerts && e.alerts.length ? "⚠ " : "") + p.join(" · ");
 }
 let vWhenEdited = false;
 function setVitalsNow() { vWhenEdited = false; $("vDate").value = dayKey(Date.now()); $("vTime").value = fmtTime(Date.now()); $("vWhenHint").textContent = "Automatic: current time"; }
@@ -425,6 +473,7 @@ function renderVitals() {
   $("vUnits").value = S.settings.tempUnit + "|" + S.settings.weightUnit;
   $("vTempU").textContent = "°" + S.settings.tempUnit;
   $("vWeightU").textContent = S.settings.weightUnit;
+  renderAlerts();
   const list = S.log.filter(e => e.type === "vitals").sort((a, b) => b.ts - a.ts).slice(0, 10);
   $("vRecent").innerHTML = list.length ? list.map(e =>
     `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>
@@ -457,12 +506,68 @@ $("vSave").onclick = () => {
   if (e.temp == null) delete e.tempUnit;
   if (e.weight == null) delete e.weightUnit;
   if (!e.note) delete e.note;
-  S.log.push(e); save(); clearVitals(); renderVitals(); toast("Reading saved");
+  const alerts = checkAlerts(e);
+  if (alerts.length) e.alerts = alerts;
+  S.log.push(e); save(); clearVitals(); renderVitals();
+  if (alerts.length) showAlert(alerts); else toast("Reading saved");
 };
 let vDelArmed = { id: null, t: 0 };
 function delVitals(id) {
   if (vDelArmed.id !== id || Date.now() - vDelArmed.t > 5000) { vDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); return; }
   S.log = S.log.filter(e => e.id !== id); vDelArmed = { id: null, t: 0 }; save(); renderVitals(); toast("Reading deleted");
+}
+
+// ---------- VITAL ALERTS ----------
+const A_NAME = { pulse: "Pulse", sys: "BP systolic", dia: "BP diastolic", temp: "Temperature", weight: "Weight" };
+function aUnitOf(f) { return f === "temp" ? "°" + S.settings.tempUnit : f === "weight" ? S.settings.weightUnit : f === "pulse" ? "/min" : "mmHg"; }
+// convert a reading to the unit a limit was set in
+function convert(v, from, to, f) {
+  if (from === to || v == null) return v;
+  if (f === "temp") return from === "C" ? v * 9 / 5 + 32 : (v - 32) * 5 / 9;
+  if (f === "weight") return from === "kg" ? v * 2.20462 : v / 2.20462;
+  return v;
+}
+function checkAlerts(e) {
+  const out = [];
+  for (const a of S.settings.vitalAlerts) {
+    let v = e[a.field]; if (v == null) continue;
+    if (a.field === "temp") v = convert(v, e.tempUnit, a.unit || e.tempUnit, "temp");
+    if (a.field === "weight") v = convert(v, e.weightUnit, a.unit || e.weightUnit, "weight");
+    if (a.op === "lt" ? v < a.value : v > a.value)
+      out.push(`${A_NAME[a.field]} ${e[a.field]}${a.field === "temp" ? " °" + e.tempUnit : a.field === "weight" ? " " + e.weightUnit : ""} is ${a.op === "lt" ? "below" : "above"} ${a.value}${a.unit ? (a.field === "temp" ? " °" : " ") + a.unit : ""}: ${a.msg || "check with your care team"}`);
+  }
+  return out;
+}
+function showAlert(list) {
+  $("alertBody").innerHTML = list.map(m => `<div class="msg">${esc(m)}</div>`).join("");
+  $("alertBox").classList.remove("hidden");
+  try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 400]); } catch { }
+  $("alertOk").focus();
+}
+$("alertOk").onclick = () => $("alertBox").classList.add("hidden");
+function renderAlerts() {
+  $("aUnit").textContent = "(" + aUnitOf($("aField").value) + ")";
+  $("aList").innerHTML = S.settings.vitalAlerts.length ? S.settings.vitalAlerts.map(a =>
+    `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>
+      <b>${A_NAME[a.field]} ${a.op === "lt" ? "below" : "above"} ${a.value}${a.unit ? (a.field === "temp" ? " °" : " ") + a.unit : ""}</b>
+      <div>${esc(a.msg)}</div></div>
+      <button class="btn alt" onclick="delAlert('${a.id}')">Delete</button></div>`).join("")
+    : `<div class="muted">No limits set.</div>`;
+}
+$("aField").onchange = renderAlerts;
+$("aAdd").onclick = () => {
+  const v = numOrNull($("aVal").value), f = $("aField").value;
+  if (v == null) { toast("Enter a number for the limit"); return; }
+  const a = { id: uid(), field: f, op: $("aOp").value, value: v, msg: $("aMsg").value.trim() };
+  if (f === "temp") a.unit = S.settings.tempUnit;
+  if (f === "weight") a.unit = S.settings.weightUnit;
+  S.settings.vitalAlerts.push(a); save();
+  $("aVal").value = ""; $("aMsg").value = ""; renderAlerts(); toast("Limit added");
+};
+let aDelArmed = { id: null, t: 0 };
+function delAlert(id) {
+  if (aDelArmed.id !== id || Date.now() - aDelArmed.t > 5000) { aDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); return; }
+  S.settings.vitalAlerts = S.settings.vitalAlerts.filter(a => a.id !== id); aDelArmed = { id: null, t: 0 }; save(); renderAlerts(); toast("Limit deleted");
 }
 
 // ---------- COUNTER ----------
@@ -592,7 +697,7 @@ function renderData() {
   const lb = S.settings.lastBackup;
   $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
   const n = t => S.log.filter(e => e.type === t).length;
-  $("dataInfo").innerHTML = `Version v04<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+  $("dataInfo").innerHTML = `Version v05<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
     Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
     <span id="persistInfo"></span>`;
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
@@ -601,12 +706,12 @@ function renderData() {
 }
 $("bkCsv").onclick = () => {
   const rows = [["date", "time", "type", "name", "details", "complete",
-                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note"]];
-  const blank = Array(8).fill("");
+                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note", "alerts"]];
+  const blank = Array(9).fill("");
   for (const e of [...S.log].sort((a, b) => a.ts - b.ts)) rows.push(e.type === "vitals"
     ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Vital signs", vitalsText(e), "",
        e.sys ?? "", e.dia ?? "", e.pulse ?? "", e.temp ?? "", e.temp != null ? e.tempUnit || "F" : "",
-       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || ""]
+       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || "", (e.alerts || []).join(" | ")]
     : [dayKey(e.ts), fmtTime(e.ts), e.type,
     e.type === "spiro" ? "Incentive spirometer" : e.name,
     e.type === "spiro" ? e.scores.join(" ") : e.sets.join(" ") + ` (target ${e.target.sets}x${e.target.reps})`,
@@ -634,6 +739,9 @@ function mergeBackup(d) {
   for (const e of d.log) if (e && e.id && e.ts && !logIds.has(e.id)) { S.log.push(e); logIds.add(e.id); log++; }
   if (fresh && d.settings) for (const k of ["spiroGoalPerHour", "tempUnit", "weightUnit"]) if (d.settings[k]) S.settings[k] = d.settings[k];
   upgrade();
+  // alert limits: add any from the backup not already here
+  if (Array.isArray(d.settings && d.settings.vitalAlerts)) for (const a of d.settings.vitalAlerts)
+    if (a && a.id && !S.settings.vitalAlerts.some(x => x.id === a.id)) S.settings.vitalAlerts.push(a);
   return { ex, log };
 }
 // ask the browser not to evict our data (supported in Chrome and Firefox; harmless if refused)
