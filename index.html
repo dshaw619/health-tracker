@@ -6,6 +6,7 @@
   v03 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
   v04 created by Claude (Opus 5.5, claude-opus-5-5), 19 Dec 2026
   v05 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
+  v06 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
 
   CHANGE LOG
   v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
@@ -53,6 +54,12 @@
                     - Alerted readings are marked ⚠ in Recent readings, History and Today,
                       and the CSV export has an "alerts" column.
                     - Temperature/weight limits are converted if units are switched.
+  v06  20 Dec 2026  Delete entries from History.
+                    - "Delete entries…" button on the History tab shows a Delete button on
+                      every entry (spirometer, exercise, vitals); tap twice to confirm.
+                      "Done" hides them again, so normal viewing stays uncluttered.
+                    - Deleted entry ids are remembered (S.deleted), so restoring an older
+                      backup does not bring deleted test entries back.
                     - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
                       same web address is picked up automatically.
 -->
@@ -237,7 +244,11 @@
   <!-- HISTORY -->
   <section id="tab-history" class="hidden">
     <div class="card">
-      <h2>History</h2>
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">History</h2>
+        <button class="btn alt" id="hEdit">Delete entries…</button>
+      </div>
+      <div id="hEditHint" class="muted hidden" style="margin-top:6px">Tap Delete on an entry, then tap it again to confirm. Tap Done when finished.</div>
       <div id="histList"></div>
     </div>
   </section>
@@ -300,7 +311,7 @@
       <div class="muted" id="dataInfo"></div>
     </div>
   </section>
-  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v05</footer>
+  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v06</footer>
 </main>
 
 <div id="alertBox" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
@@ -330,7 +341,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)) || defaults(); } catch { S = def
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 // v02: fill in settings added after v01 without touching existing data
 function upgrade() {
-  S.settings ||= {}; S.exercises ||= []; S.log ||= [];
+  S.settings ||= {}; S.exercises ||= []; S.log ||= []; S.deleted ||= [];
   S.settings.spiroGoalPerHour ||= 10;
   S.settings.tempUnit ||= "F";
   S.settings.weightUnit ||= "lb";
@@ -372,6 +383,7 @@ function exStats(ex) {
 let curTab = "today";
 function showTab(t) {
   if (curTab === "counter" && t !== "counter") stopCounter(false);
+  if (t !== "history") hEditing = false;
   curTab = t;
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
@@ -514,7 +526,7 @@ $("vSave").onclick = () => {
 let vDelArmed = { id: null, t: 0 };
 function delVitals(id) {
   if (vDelArmed.id !== id || Date.now() - vDelArmed.t > 5000) { vDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); return; }
-  S.log = S.log.filter(e => e.id !== id); vDelArmed = { id: null, t: 0 }; save(); renderVitals(); toast("Reading deleted");
+  vDelArmed = { id: null, t: 0 }; deleteEntry(id); renderVitals(); toast("Reading deleted");
 }
 
 // ---------- VITAL ALERTS ----------
@@ -666,7 +678,28 @@ $("cStop").onclick = () => stopCounter(true);
 $("cMode").onchange = () => { if (C.state === "running") { clearInterval(C.timer); C.state = "idle"; } renderCounter(); };
 
 // ---------- HISTORY ----------
+let hEditing = false, hDelArmed = { id: null, t: 0 };
+$("hEdit").onclick = () => { hEditing = !hEditing; renderHistory(); };
+// remove any log entry; remember its id so a restore won't bring it back
+function deleteEntry(id) {
+  S.log = S.log.filter(e => e.id !== id);
+  if (!S.deleted.includes(id)) S.deleted.push(id);
+  save();
+}
+function histDel(id) {
+  if (hDelArmed.id !== id || Date.now() - hDelArmed.t > 5000) { hDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); renderHistory(); return; }
+  hDelArmed = { id: null, t: 0 }; deleteEntry(id); renderHistory(); toast("Entry deleted");
+}
+function histLine(e, text) {
+  if (!hEditing) return `<div>${text}</div>`;
+  const armed = hDelArmed.id === e.id && Date.now() - hDelArmed.t <= 5000;
+  return `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:4px 0"><div>${text}</div>
+    <button class="btn ${armed ? "red" : "alt"}" style="padding:8px 12px" onclick="histDel('${e.id}')">${armed ? "Confirm" : "Delete"}</button></div>`;
+}
 function renderHistory() {
+  $("hEdit").textContent = hEditing ? "Done" : "Delete entries…";
+  $("hEdit").className = hEditing ? "btn green" : "btn alt";
+  $("hEditHint").classList.toggle("hidden", !hEditing);
   const byDay = {};
   for (const e of S.log) (byDay[dayKey(e.ts)] ||= []).push(e);
   const days = Object.keys(byDay).sort().reverse();
@@ -675,11 +708,11 @@ function renderHistory() {
     const breaths = items.filter(e => e.type === "spiro").flatMap(e => e.scores);
     return `<div class="hist-item"><b>${fmtDay(k)}</b>
       ${breaths.length ? `<div class="muted">Spirometer: ${breaths.length} breaths, best ${Math.max(...breaths)}, average ${Math.round(breaths.reduce((a, b) => a + b, 0) / breaths.length)}</div>` : ""}
-      ${items.map(e => e.type === "spiro"
-        ? `<div>${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}</div>`
+      ${items.map(e => histLine(e, e.type === "spiro"
+        ? `${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}`
         : e.type === "vitals"
-        ? `<div>${fmtTime(e.ts)} · Vitals: ${esc(vitalsText(e))}</div>`
-        : `<div>${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}</div>`).join("")}
+        ? `${fmtTime(e.ts)} · Vitals: ${esc(vitalsText(e))}`
+        : `${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}`)).join("")}
       </div>`;
   }).join("") : `<div class="muted">Nothing logged yet.</div>`;
 }
@@ -697,7 +730,7 @@ function renderData() {
   const lb = S.settings.lastBackup;
   $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
   const n = t => S.log.filter(e => e.type === t).length;
-  $("dataInfo").innerHTML = `Version v05<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+  $("dataInfo").innerHTML = `Version v06<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
     Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
     <span id="persistInfo"></span>`;
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
@@ -736,7 +769,10 @@ function mergeBackup(d) {
   const exIds = new Set(S.exercises.map(x => x.id)), logIds = new Set(S.log.map(e => e.id));
   let ex = 0, log = 0;
   for (const x of d.exercises) if (x && x.id && !exIds.has(x.id)) { S.exercises.push(x); exIds.add(x.id); ex++; }
-  for (const e of d.log) if (e && e.id && e.ts && !logIds.has(e.id)) { S.log.push(e); logIds.add(e.id); log++; }
+  const gone = new Set([...S.deleted, ...(Array.isArray(d.deleted) ? d.deleted : [])]);
+  S.deleted = [...gone];
+  S.log = S.log.filter(e => !gone.has(e.id)); // deletions made on another device carry over too
+  for (const e of d.log) if (e && e.id && e.ts && !logIds.has(e.id) && !gone.has(e.id)) { S.log.push(e); logIds.add(e.id); log++; }
   if (fresh && d.settings) for (const k of ["spiroGoalPerHour", "tempUnit", "weightUnit"]) if (d.settings[k]) S.settings[k] = d.settings[k];
   upgrade();
   // alert limits: add any from the backup not already here
