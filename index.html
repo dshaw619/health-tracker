@@ -8,6 +8,7 @@
   v05 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
   v06 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
   v07 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
+  v08 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
 
   CHANGE LOG
   v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
@@ -73,6 +74,13 @@
                     - Today shows walks and feet today; History, CSV (distance_ft column)
                       and Delete in History cover walks. Backups merge saved walks.
                     - Tab bar tightened to fit seven tabs on a phone.
+  v08  20 Dec 2026  Date/time typing fix (Vitals and Walks). The phone number keypad has
+                    no "-" or ":", so the app now adds them itself: type only digits
+                    (20261219 -> 2026-12-19, 0930 -> 09:30). Works when editing in the
+                    middle too; the cursor stays where you were typing. A 3-digit time
+                    such as 930 becomes 09:30 when you leave the field. Backspace just
+                    after a "-" or ":" deletes the digit before it; typing into a full
+                    field overwrites the digits after the cursor.
                     - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
                       same web address is picked up automatically.
 -->
@@ -169,8 +177,8 @@
       <p class="muted" style="margin:0">Fill in only what you measured. Leave the rest blank.</p>
       <label for="vDate">Date (YYYY-MM-DD) and time (24-hour HH:MM) taken</label>
       <div class="row" style="flex-wrap:nowrap">
-        <input id="vDate" class="vWhen" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" style="flex:3">
-        <input id="vTime" class="vWhen" inputmode="numeric" placeholder="HH:MM" maxlength="5" style="flex:2">
+        <input id="vDate" class="vWhen" inputmode="numeric" placeholder="YYYY-MM-DD" style="flex:3">
+        <input id="vTime" class="vWhen" inputmode="numeric" placeholder="HH:MM" style="flex:2">
         <button class="btn alt" id="vNow">Now</button>
       </div>
       <div class="muted" id="vWhenHint"></div>
@@ -233,8 +241,8 @@
       <h2 id="wTitle">Log a walk</h2>
       <label for="wDate">Date (YYYY-MM-DD) and time (24-hour HH:MM)</label>
       <div class="row" style="flex-wrap:nowrap">
-        <input id="wDate" class="wWhen" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" style="flex:3">
-        <input id="wTime" class="wWhen" inputmode="numeric" placeholder="HH:MM" maxlength="5" style="flex:2">
+        <input id="wDate" class="wWhen" inputmode="numeric" placeholder="YYYY-MM-DD" style="flex:3">
+        <input id="wTime" class="wWhen" inputmode="numeric" placeholder="HH:MM" style="flex:2">
         <button class="btn alt" id="wNow">Now</button>
       </div>
       <div class="muted" id="wWhenHint"></div>
@@ -358,7 +366,7 @@
       <div class="muted" id="dataInfo"></div>
     </div>
   </section>
-  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v07</footer>
+  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v08</footer>
 </main>
 
 <div id="alertBox" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
@@ -634,6 +642,47 @@ function delAlert(id) {
   S.settings.vitalAlerts = S.settings.vitalAlerts.filter(a => a.id !== id); aDelArmed = { id: null, t: 0 }; save(); renderAlerts(); toast("Limit deleted");
 }
 
+// ---------- DATE/TIME FIELDS: digits only, separators added automatically ----------
+function fmtDigits(d, kind) {
+  if (kind === "date") { d = d.slice(0, 8); return d.length > 6 ? d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6) : d.length > 4 ? d.slice(0,4)+"-"+d.slice(4) : d; }
+  d = d.slice(0, 4); return d.length > 2 ? d.slice(0,2)+":"+d.slice(2) : d;
+}
+function setDigits(el, kind, digits, digitsBefore) {
+  const out = fmtDigits(digits, kind);
+  el.value = out;
+  let pos = 0, n = 0; // put the caret after the same number of digits
+  while (pos < out.length && n < digitsBefore) { if (/\d/.test(out[pos])) n++; pos++; }
+  try { el.setSelectionRange(pos, pos); } catch { }
+}
+function autoFormat(el, kind) {
+  const max = kind === "date" ? 8 : 4;
+  // Backspace right after a "-" or ":" deletes the digit before it (otherwise the separator just comes back)
+  el.addEventListener("beforeinput", ev => {
+    const a = el.selectionStart, b = el.selectionEnd;
+    if (ev.inputType === "deleteContentBackward" && a === b && a > 0 && /\D/.test(el.value[a - 1])) {
+      ev.preventDefault();
+      const before = el.value.slice(0, a).replace(/\D/g, ""), after = el.value.slice(a).replace(/\D/g, "");
+      setDigits(el, kind, before.slice(0, -1) + after, Math.max(0, before.length - 1));
+    }
+  });
+  el.addEventListener("input", () => {
+    const v = el.value, caret = el.selectionStart ?? v.length;
+    const before = v.slice(0, caret).replace(/\D/g, ""), after = v.slice(caret).replace(/\D/g, "");
+    let digits = before + after;
+    // field full: typing overwrites the digits after the cursor instead of pushing them off the end
+    if (digits.length > max) digits = before + after.slice(digits.length - max);
+    if (fmtDigits(digits, kind) === v) return;
+    setDigits(el, kind, digits, Math.min(before.length, max));
+  });
+  if (kind === "time") el.addEventListener("blur", () => {
+    const d = el.value.replace(/\D/g, "");
+    if (d.length === 3) el.value = fmtDigits("0" + d, "time");
+    else if (d.length <= 2 && d) el.value = fmtDigits(d.padStart(2, "0") + "00", "time");
+  });
+}
+for (const id of ["vDate", "wDate"]) autoFormat($(id), "date");
+for (const id of ["vTime", "wTime"]) autoFormat($(id), "time");
+
 // ---------- WALKS ----------
 let wEditId = null, wWhenEdited = false;
 const walkText = e => esc(e.desc) + (e.ft != null ? ` · ${e.ft.toLocaleString()} ft` : "");
@@ -874,7 +923,7 @@ function renderData() {
   const lb = S.settings.lastBackup;
   $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
   const n = t => S.log.filter(e => e.type === t).length;
-  $("dataInfo").innerHTML = `Version v07<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+  $("dataInfo").innerHTML = `Version v08<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
     Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
     <span id="persistInfo"></span>`;
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
