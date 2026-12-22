@@ -9,6 +9,7 @@
   v06 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
   v07 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
   v08 created by Claude (Opus 5.5, claude-opus-5-5), 20 Dec 2026
+  v09 created by Claude (Opus 5.5, claude-opus-5-5), 21 Dec 2026
 
   CHANGE LOG
   v01  16 Dec 2026  First cut. Single self-contained file, no external resources.
@@ -81,6 +82,21 @@
                     such as 930 becomes 09:30 when you leave the field. Backspace just
                     after a "-" or ":" deletes the digit before it; typing into a full
                     field overwrites the digits after the cursor.
+  v09  21 Dec 2026  Glucose tab, notes everywhere, version in title bar.
+                    - Glucose tab: date/time (automatic, editable), reading in mg/dL
+                      (assumed unit; stored as "glucose"), Fasting / Not fasting / not recorded, optional hours
+                      since last meal, note. Recent list with Edit.
+                    - Glucose can be used in Alert limits (Vitals tab); alerts appear after
+                      saving a glucose reading too. No starter glucose limits.
+                    - Notes: Walks and spirometer sittings have a note field; the exercise
+                      counter has a note field saved with the session (can be typed after
+                      the last set too).
+                    - History "Edit entries…" (was "Delete entries…"): each entry has Note
+                      (add or change its note) and Delete.
+                    - Version shown in the title bar and browser tab (APP_VERSION).
+                    - Tab bar is two rows of four so eight tabs fit on a phone.
+                    - CSV: note filled for every type; new glucose_mgdl, fasting,
+                      hours_since_meal columns.
                     - Storage key unchanged ("therapyTracker.v1") so v01/v02 data at the
                       same web address is picked up automatically.
 -->
@@ -89,15 +105,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f5f8b">
-<title>Health Tracking App</title>
+<title>Health Tracking App v09</title>
 <style>
   :root { --blue:#1f5f8b; --green:#2e7d32; --amber:#b26a00; --bg:#f4f6f8; --card:#fff; --text:#1c2833; --muted:#5d6d7e; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:17px; }
   header { background:var(--blue); color:#fff; padding:12px 16px; position:sticky; top:0; z-index:5; }
   header h1 { margin:0; font-size:20px; }
-  nav { display:flex; overflow-x:auto; background:#fff; border-bottom:1px solid #d5dbe0; position:sticky; top:48px; z-index:5; }
-  nav button { flex:1 1 auto; white-space:nowrap; border:0; background:none; padding:12px 3px; font-size:13px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav { display:grid; grid-template-columns:repeat(4, 1fr); background:#fff; border-bottom:1px solid #d5dbe0; position:sticky; top:48px; z-index:5; }
+  nav button { white-space:nowrap; border:0; background:none; padding:10px 2px; font-size:14px; color:var(--muted); border-bottom:3px solid transparent; }
   nav button.on { color:var(--blue); border-bottom-color:var(--blue); font-weight:600; }
   main { padding:12px; max-width:640px; margin:0 auto; }
   .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
@@ -132,11 +148,12 @@
 </style>
 </head>
 <body>
-<header><h1>Health Tracking App</h1></header>
+<header><h1>Health Tracking App <span id="appVer" style="font-weight:400;font-size:16px;opacity:.85"></span></h1></header>
 <nav>
   <button data-tab="today" class="on">Today</button>
   <button data-tab="spiro">Spirometer</button>
   <button data-tab="vitals">Vitals</button>
+  <button data-tab="glucose">Glucose</button>
   <button data-tab="walks">Walks</button>
   <button data-tab="history">History</button>
   <button data-tab="plans">Plans</button>
@@ -160,6 +177,7 @@
       <div class="row" style="margin-top:8px" id="spiroQuick"></div>
       <div class="chips" id="spiroCurrent" style="margin-top:8px"></div>
       <div class="row" style="margin-top:10px">
+        <input id="spiroNote" placeholder="Note for this sitting (optional)" style="margin-bottom:8px">
         <button class="btn green" id="spiroSave" disabled>Save sitting</button>
         <button class="btn alt" id="spiroUndo" disabled>Remove last</button>
       </div>
@@ -224,6 +242,7 @@
             <option value="dia">BP diastolic (bottom)</option>
             <option value="temp">Temperature</option>
             <option value="weight">Weight</option>
+            <option value="glucose">Glucose</option>
           </select></div>
         <div><label for="aOp">Alert when</label>
           <select id="aOp"><option value="lt">below</option><option value="gt">above</option></select></div>
@@ -232,6 +251,39 @@
       <label for="aMsg">Message to show</label>
       <input id="aMsg" placeholder="e.g. Hold Metoprolol">
       <button class="btn" id="aAdd" style="margin-top:10px">Add limit</button>
+    </div>
+  </section>
+
+  <!-- GLUCOSE -->
+  <section id="tab-glucose" class="hidden">
+    <div class="card">
+      <h2 id="gTitle">Glucose reading</h2>
+      <label for="gDate">Date (YYYY-MM-DD) and time (24-hour HH:MM)</label>
+      <div class="row" style="flex-wrap:nowrap">
+        <input id="gDate" class="gWhen" inputmode="numeric" placeholder="YYYY-MM-DD" style="flex:3">
+        <input id="gTime" class="gWhen" inputmode="numeric" placeholder="HH:MM" style="flex:2">
+        <button class="btn alt" id="gNow">Now</button>
+      </div>
+      <div class="muted" id="gWhenHint"></div>
+      <label for="gVal">Glucose (mg/dL)</label>
+      <input id="gVal" type="number" inputmode="numeric" min="10" max="900" placeholder="e.g. 105">
+      <label>Fasting?</label>
+      <div class="row" id="gFastRow">
+        <button class="btn alt" data-fast="yes">Fasting</button>
+        <button class="btn alt" data-fast="no">Not fasting</button>
+      </div>
+      <label for="gHrs">Hours since last meal (optional)</label>
+      <input id="gHrs" type="number" inputmode="decimal" min="0" step="0.5">
+      <label for="gNote">Note (optional)</label>
+      <input id="gNote" placeholder="e.g. felt shaky, after late snack, missed dose">
+      <div class="row" style="margin-top:10px">
+        <button class="btn green" id="gSave">Save reading</button>
+        <button class="btn alt" id="gCancel">Clear</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Recent glucose readings</h2>
+      <div id="gRecent"></div>
     </div>
   </section>
 
@@ -252,6 +304,8 @@
       <input id="wDesc" placeholder="e.g. to the bathroom, indoor loop, around the block">
       <label for="wFt">Distance in feet (optional)</label>
       <input id="wFt" type="number" inputmode="numeric" min="0" step="1">
+      <label for="wNote">Note (optional)</label>
+      <input id="wNote" placeholder="e.g. a bit out of breath, used walker">
       <div class="row" style="margin-top:10px">
         <button class="btn green" id="wSave">Save walk</button>
         <button class="btn alt" id="wCancel">Clear</button>
@@ -293,6 +347,8 @@
         <button class="btn red" id="cStop">Finish / Exit</button>
       </div>
       <div class="muted" style="margin-top:8px" id="cSets"></div>
+      <label for="cNote">Note (optional, saved with this session)</label>
+      <input id="cNote" placeholder="e.g. left shoulder sore, lighter band">
     </div>
   </section>
 
@@ -301,9 +357,9 @@
     <div class="card">
       <div class="row" style="justify-content:space-between">
         <h2 style="margin:0">History</h2>
-        <button class="btn alt" id="hEdit">Delete entries…</button>
+        <button class="btn alt" id="hEdit">Edit entries…</button>
       </div>
-      <div id="hEditHint" class="muted hidden" style="margin-top:6px">Tap Delete on an entry, then tap it again to confirm. Tap Done when finished.</div>
+      <div id="hEditHint" class="muted hidden" style="margin-top:6px">Note adds or changes an entry's note. Delete removes it (tap twice to confirm). Tap Done when finished.</div>
       <div id="histList"></div>
     </div>
   </section>
@@ -366,7 +422,7 @@
       <div class="muted" id="dataInfo"></div>
     </div>
   </section>
-  <footer>Created by Claude (Opus 5.5), 20 Dec 2026 · v08</footer>
+  <footer>Created by Claude (Opus 5.5), 21 Dec 2026 · v09</footer>
 </main>
 
 <div id="alertBox" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
@@ -376,6 +432,9 @@
 <script>
 "use strict";
 const KEY = "therapyTracker.v1";
+const APP_VERSION = "v09";
+document.getElementById("appVer").textContent = APP_VERSION;
+document.title = "Health Tracking App " + APP_VERSION;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -442,7 +501,7 @@ function showTab(t) {
   curTab = t;
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({ today: renderToday, spiro: renderSpiro, vitals: renderVitals, walks: renderWalks, history: renderHistory, plans: renderPlans, data: renderData })[t]?.();
+  ({ today: renderToday, spiro: renderSpiro, vitals: renderVitals, glucose: renderGlucose, walks: renderWalks, history: renderHistory, plans: renderPlans, data: renderData })[t]?.();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -467,6 +526,11 @@ function renderToday() {
     <div class="muted">${lastV ? "Last reading " + fmtDT(lastV.ts) : "No readings yet."}</div>
     ${lastV ? `<div>${esc(vitalsText(lastV))}</div>` : ""}
     <button class="btn" style="margin-top:8px" onclick="showTab('vitals')">Record vitals</button></div>`;
+  const lastG = S.log.filter(e => e.type === "glucose").sort((a, b) => b.ts - a.ts)[0];
+  html += `<div class="card"><h2>Glucose</h2>
+    <div class="muted">${lastG ? "Last reading " + fmtDT(lastG.ts) : "No readings yet."}</div>
+    ${lastG ? `<div>${glucoseText(lastG)}</div>` : ""}
+    <button class="btn" style="margin-top:8px" onclick="showTab('glucose')">Record glucose</button></div>`;
   const wToday = S.log.filter(e => e.type === "walk" && isToday(e.ts));
   const ftToday = wToday.reduce((a, e) => a + (e.ft || 0), 0);
   html += `<div class="card"><h2>Walks</h2>
@@ -502,7 +566,7 @@ function renderSpiro() {
     + (lastScores().length ? `<span class="muted">tap a recent score</span>` : "");
   const today = S.log.filter(e => e.type === "spiro" && isToday(e.ts)).reverse();
   $("spiroToday").innerHTML = today.length ? today.map(e =>
-    `<div class="hist-item">${fmtTime(e.ts)}: ${e.scores.length} breaths · best ${Math.max(...e.scores)} · ${e.scores.join(", ")}</div>`).join("")
+    `<div class="hist-item">${fmtTime(e.ts)}: ${e.scores.length} breaths · best ${Math.max(...e.scores)} · ${e.scores.join(", ")}${noteText(e)}</div>`).join("")
     : `<div class="muted">None yet today.</div>`;
 }
 function addBreath(v) {
@@ -514,8 +578,9 @@ $("spiroAdd").onclick = () => { if ($("spiroScore").value !== "") addBreath($("s
 $("spiroScore").addEventListener("keydown", e => { if (e.key === "Enter") $("spiroAdd").click(); });
 $("spiroUndo").onclick = () => { sitting.pop(); renderSpiro(); };
 $("spiroSave").onclick = () => {
-  S.log.push({ id: uid(), type: "spiro", ts: Date.now(), scores: sitting.slice() });
-  save(); sitting = []; renderSpiro(); toast("Sitting saved");
+  const e = { id: uid(), type: "spiro", ts: Date.now(), scores: sitting.slice() };
+  const note = $("spiroNote").value.trim(); if (note) e.note = note;
+  S.log.push(e); save(); sitting = []; $("spiroNote").value = ""; renderSpiro(); toast("Sitting saved");
 };
 
 // ---------- VITALS ----------
@@ -590,8 +655,8 @@ function delVitals(id) {
 }
 
 // ---------- VITAL ALERTS ----------
-const A_NAME = { pulse: "Pulse", sys: "BP systolic", dia: "BP diastolic", temp: "Temperature", weight: "Weight" };
-function aUnitOf(f) { return f === "temp" ? "°" + S.settings.tempUnit : f === "weight" ? S.settings.weightUnit : f === "pulse" ? "/min" : "mmHg"; }
+const A_NAME = { pulse: "Pulse", sys: "BP systolic", dia: "BP diastolic", temp: "Temperature", weight: "Weight", glucose: "Glucose" };
+function aUnitOf(f) { return f === "glucose" ? "mg/dL" : f === "temp" ? "°" + S.settings.tempUnit : f === "weight" ? S.settings.weightUnit : f === "pulse" ? "/min" : "mmHg"; }
 // convert a reading to the unit a limit was set in
 function convert(v, from, to, f) {
   if (from === to || v == null) return v;
@@ -606,7 +671,7 @@ function checkAlerts(e) {
     if (a.field === "temp") v = convert(v, e.tempUnit, a.unit || e.tempUnit, "temp");
     if (a.field === "weight") v = convert(v, e.weightUnit, a.unit || e.weightUnit, "weight");
     if (a.op === "lt" ? v < a.value : v > a.value)
-      out.push(`${A_NAME[a.field]} ${e[a.field]}${a.field === "temp" ? " °" + e.tempUnit : a.field === "weight" ? " " + e.weightUnit : ""} is ${a.op === "lt" ? "below" : "above"} ${a.value}${a.unit ? (a.field === "temp" ? " °" : " ") + a.unit : ""}: ${a.msg || "check with your care team"}`);
+      out.push(`${A_NAME[a.field]} ${e[a.field]}${a.field === "temp" ? " °" + e.tempUnit : a.field === "weight" ? " " + e.weightUnit : a.field === "glucose" ? " mg/dL" : ""} is ${a.op === "lt" ? "below" : "above"} ${a.value}${a.unit ? (a.field === "temp" ? " °" : " ") + a.unit : ""}: ${a.msg || "check with your care team"}`);
   }
   return out;
 }
@@ -683,9 +748,77 @@ function autoFormat(el, kind) {
 for (const id of ["vDate", "wDate"]) autoFormat($(id), "date");
 for (const id of ["vTime", "wTime"]) autoFormat($(id), "time");
 
+// ---------- GLUCOSE ----------
+let gEditId = null, gWhenEdited = false, gFast = null;
+function glucoseText(e) {
+  return `<b>${e.glucose} mg/dL</b>` + (e.fasting === true ? " · fasting" : e.fasting === false ? " · not fasting" : "")
+    + (e.hrs != null ? ` · ${e.hrs} h since meal` : "") + ((e.alerts && e.alerts.length) ? " ⚠" : "") + noteText(e);
+}
+function setGlucoseNow() { gWhenEdited = false; $("gDate").value = dayKey(Date.now()); $("gTime").value = fmtTime(Date.now()); $("gWhenHint").textContent = "Automatic: current time"; }
+function setFast(v) {
+  gFast = v;
+  document.querySelectorAll("#gFastRow button").forEach(b => b.className = "btn " + (b.dataset.fast === (v === true ? "yes" : v === false ? "no" : "") ? "" : "alt"));
+}
+document.querySelectorAll("#gFastRow button").forEach(b => b.onclick = () => {
+  const v = b.dataset.fast === "yes"; setFast(gFast === v ? null : v); // tap again to unselect
+});
+function renderGlucose() {
+  if (!gEditId && !gWhenEdited) setGlucoseNow();
+  $("gTitle").textContent = gEditId ? "Edit glucose reading" : "Glucose reading";
+  $("gSave").textContent = gEditId ? "Save changes" : "Save reading";
+  $("gCancel").textContent = gEditId ? "Cancel edit" : "Clear";
+  const list = S.log.filter(e => e.type === "glucose").sort((a, b) => b.ts - a.ts).slice(0, 15);
+  $("gRecent").innerHTML = list.length ? list.map(e =>
+    `<div class="hist-item row" style="justify-content:space-between;flex-wrap:nowrap"><div>
+      <b>${fmtDT(e.ts)}</b>${e.manual ? ' <span class="muted">(entered later)</span>' : ""}
+      <div>${glucoseText(e)}</div></div>
+      <button class="btn alt" onclick="editGlucose('${e.id}')">Edit</button></div>`).join("")
+    : `<div class="muted">No readings yet.</div>`;
+}
+document.querySelectorAll(".gWhen").forEach(i => i.addEventListener("input", () => { gWhenEdited = true; $("gWhenHint").textContent = "Manual date/time"; }));
+$("gNow").onclick = setGlucoseNow;
+function clearGlucose() { gEditId = null; $("gVal").value = ""; $("gHrs").value = ""; $("gNote").value = ""; setFast(null); setGlucoseNow(); }
+$("gCancel").onclick = () => { clearGlucose(); renderGlucose(); };
+function editGlucose(id) {
+  const e = S.log.find(x => x.id === id); if (!e) return;
+  gEditId = id; gWhenEdited = true;
+  $("gDate").value = dayKey(e.ts); $("gTime").value = fmtTime(e.ts); $("gWhenHint").textContent = "Editing a saved reading";
+  $("gVal").value = e.glucose; $("gHrs").value = e.hrs ?? ""; $("gNote").value = e.note || ""; setFast(e.fasting ?? null);
+  renderGlucose(); $("tab-glucose").scrollIntoView({ behavior: "smooth" });
+}
+$("gSave").onclick = () => {
+  const mgdl = numOrNull($("gVal").value), hrs = numOrNull($("gHrs").value), note = $("gNote").value.trim();
+  if (mgdl == null) { toast("Please enter the glucose reading"); return; }
+  if (mgdl < 10 || mgdl > 900) { toast("Reading should be in mg/dL (10 to 900)"); return; }
+  if (hrs != null && hrs < 0) { toast("Hours can't be negative"); return; }
+  const orig = gEditId && S.log.find(x => x.id === gEditId);
+  let ts = Date.now();
+  if (orig && $("gDate").value === dayKey(orig.ts) && $("gTime").value === fmtTime(orig.ts)) ts = orig.ts;
+  else if (gWhenEdited) {
+    ts = parseWhen($("gDate").value, $("gTime").value);
+    if (!isFinite(ts)) { toast("Use date YYYY-MM-DD and time HH:MM (24-hour)"); return; }
+    if (ts > Date.now() + 5 * 60000) { toast("That date/time is in the future"); return; }
+  }
+  const e = orig || { id: uid(), type: "glucose" };
+  if (orig && ts !== orig.ts) e.manual = true;
+  if (!orig && gWhenEdited) e.manual = true;
+  e.ts = ts; e.glucose = mgdl;
+  if (gFast === null) delete e.fasting; else e.fasting = gFast;
+  if (hrs == null) delete e.hrs; else e.hrs = hrs;
+  if (note) e.note = note; else delete e.note;
+  const alerts = checkAlerts(e);
+  if (alerts.length) e.alerts = alerts; else delete e.alerts;
+  if (!orig) S.log.push(e);
+  save(); const was = !!orig; clearGlucose(); renderGlucose();
+  if (alerts.length) showAlert(alerts); else toast(was ? "Reading updated" : "Reading saved");
+};
+for (const id of ["gDate"]) autoFormat($(id), "date");
+for (const id of ["gTime"]) autoFormat($(id), "time");
+
 // ---------- WALKS ----------
 let wEditId = null, wWhenEdited = false;
-const walkText = e => esc(e.desc) + (e.ft != null ? ` · ${e.ft.toLocaleString()} ft` : "");
+const noteText = e => e.note ? ` · <i>"${esc(e.note)}"</i>` : "";
+const walkText = e => esc(e.desc) + (e.ft != null ? ` · ${e.ft.toLocaleString()} ft` : "") + noteText(e);
 function setWalkNow() { wWhenEdited = false; $("wDate").value = dayKey(Date.now()); $("wTime").value = fmtTime(Date.now()); $("wWhenHint").textContent = "Automatic: current time"; }
 const findRoute = name => S.walkRoutes.find(r => r.name.toLowerCase() === name.trim().toLowerCase());
 function renderWalks() {
@@ -716,18 +849,18 @@ $("wPick").onchange = () => {
   const r = findRoute($("wPick").value); if (!r) return;
   $("wDesc").value = r.name; $("wFt").value = r.ft ?? "";
 };
-function clearWalk() { wEditId = null; $("wDesc").value = ""; $("wFt").value = ""; setWalkNow(); }
+function clearWalk() { wEditId = null; $("wDesc").value = ""; $("wFt").value = ""; $("wNote").value = ""; setWalkNow(); }
 $("wCancel").onclick = () => { clearWalk(); renderWalks(); };
 function editWalk(id) {
   const e = S.log.find(x => x.id === id); if (!e) return;
   wEditId = id; wWhenEdited = true;
   $("wDate").value = dayKey(e.ts); $("wTime").value = fmtTime(e.ts); $("wWhenHint").textContent = "Editing a saved walk";
-  $("wDesc").value = e.desc; $("wFt").value = e.ft ?? "";
+  $("wDesc").value = e.desc; $("wFt").value = e.ft ?? ""; $("wNote").value = e.note || "";
   renderWalks(); $("tab-walks").scrollIntoView({ behavior: "smooth" });
 }
 let wFillOffer = null;
 $("wSave").onclick = () => {
-  const desc = $("wDesc").value.trim(), ft = numOrNull($("wFt").value);
+  const desc = $("wDesc").value.trim(), ft = numOrNull($("wFt").value), note = $("wNote").value.trim();
   if (!desc) { toast("Please enter a description"); return; }
   if (ft != null && ft < 0) { toast("Distance can't be negative"); return; }
   let ts = Date.now(), manual = false;
@@ -742,10 +875,11 @@ $("wSave").onclick = () => {
   let e;
   if (wEditId) {
     e = S.log.find(x => x.id === wEditId);
-    if (e) { if (ts !== e.ts) e.manual = true; e.ts = ts; e.desc = name; if (ft == null) delete e.ft; else e.ft = ft; }
+    if (e) { if (ts !== e.ts) e.manual = true; e.ts = ts; e.desc = name; if (ft == null) delete e.ft; else e.ft = ft; if (note) e.note = note; else delete e.note; }
   } else {
     e = { id: uid(), type: "walk", ts, desc: name };
     if (ft != null) e.ft = ft;
+    if (note) e.note = note;
     if (wWhenEdited) e.manual = true;
     S.log.push(e);
   }
@@ -790,6 +924,7 @@ function openCounter(id) {
   C.ex = S.exercises.find(e => e.id === id); if (!C.ex) return;
   Object.assign(C, { set: 1, rep: 0, done: [], state: "idle", startTs: 0 });
   clearInterval(C.timer);
+  C.lastId = null; $("cNote").value = "";
   $("cName").textContent = C.ex.name;
   $("cTarget").textContent = `${C.ex.reps} reps × ${C.ex.sets} sets · rest ${C.ex.restSec}s · auto pace ${C.ex.pace}s/rep`;
   curTab = "counter";
@@ -845,8 +980,10 @@ function nextSet() {
 function logExercise(complete) {
   if (!C.done.length && !C.rep) return;
   const sets = C.done.slice(); if (!complete && C.rep) sets.push(C.rep);
-  S.log.push({ id: uid(), type: "exercise", exId: C.ex.id, name: C.ex.name, ts: C.startTs || Date.now(),
-               sets, target: { reps: C.ex.reps, sets: C.ex.sets }, complete });
+  const e = { id: uid(), type: "exercise", exId: C.ex.id, name: C.ex.name, ts: C.startTs || Date.now(),
+               sets, target: { reps: C.ex.reps, sets: C.ex.sets }, complete };
+  const note = $("cNote").value.trim(); if (note) e.note = note;
+  S.log.push(e); C.lastId = e.id;
   save();
 }
 function stopCounter(goToday = true) {
@@ -865,6 +1002,11 @@ $("cStart").onclick = () => {
 };
 $("cMinus").onclick = () => { if (C.rep > 0) { C.rep--; renderCounter(); } };
 $("cSkipRest").onclick = nextSet;
+// a note typed after the session was saved (all sets done) still goes on that entry
+$("cNote").addEventListener("change", () => {
+  const e = C.lastId && S.log.find(x => x.id === C.lastId); if (!e) return;
+  const n = $("cNote").value.trim(); if (n) e.note = n; else delete e.note; save(); toast("Note saved");
+});
 $("cStop").onclick = () => stopCounter(true);
 $("cMode").onchange = () => { if (C.state === "running") { clearInterval(C.timer); C.state = "idle"; } renderCounter(); };
 
@@ -881,14 +1023,26 @@ function histDel(id) {
   if (hDelArmed.id !== id || Date.now() - hDelArmed.t > 5000) { hDelArmed = { id, t: Date.now() }; toast("Tap Delete again to confirm"); renderHistory(); return; }
   hDelArmed = { id: null, t: 0 }; deleteEntry(id); renderHistory(); toast("Entry deleted");
 }
+let hNoteId = null;
+function histNote(id) { hNoteId = hNoteId === id ? null : id; renderHistory(); const i = $("hNoteIn"); if (i) i.focus(); }
+function histNoteSave() {
+  const e = S.log.find(x => x.id === hNoteId); if (!e) return;
+  const n = $("hNoteIn").value.trim(); if (n) e.note = n; else delete e.note;
+  hNoteId = null; save(); renderHistory(); toast("Note saved");
+}
 function histLine(e, text) {
   if (!hEditing) return `<div>${text}</div>`;
   const armed = hDelArmed.id === e.id && Date.now() - hDelArmed.t <= 5000;
   return `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:4px 0"><div>${text}</div>
-    <button class="btn ${armed ? "red" : "alt"}" style="padding:8px 12px" onclick="histDel('${e.id}')">${armed ? "Confirm" : "Delete"}</button></div>`;
+    <div class="row" style="flex-wrap:nowrap;gap:4px">
+    <button class="btn alt" style="padding:8px 10px" onclick="histNote('${e.id}')">Note</button>
+    <button class="btn ${armed ? "red" : "alt"}" style="padding:8px 10px" onclick="histDel('${e.id}')">${armed ? "Confirm" : "Delete"}</button></div></div>`
+    + (hNoteId === e.id ? `<div class="row" style="flex-wrap:nowrap;margin:4px 0 8px"><input id="hNoteIn" value="${esc(e.note || "")}" placeholder="Note for this entry">
+      <button class="btn green" style="padding:8px 12px" onclick="histNoteSave()">Save</button></div>` : "");
 }
 function renderHistory() {
-  $("hEdit").textContent = hEditing ? "Done" : "Delete entries…";
+  if (!hEditing) hNoteId = null;
+  $("hEdit").textContent = hEditing ? "Done" : "Edit entries…";
   $("hEdit").className = hEditing ? "btn green" : "btn alt";
   $("hEditHint").classList.toggle("hidden", !hEditing);
   const byDay = {};
@@ -900,12 +1054,14 @@ function renderHistory() {
     return `<div class="hist-item"><b>${fmtDay(k)}</b>
       ${breaths.length ? `<div class="muted">Spirometer: ${breaths.length} breaths, best ${Math.max(...breaths)}, average ${Math.round(breaths.reduce((a, b) => a + b, 0) / breaths.length)}</div>` : ""}
       ${items.map(e => histLine(e, e.type === "spiro"
-        ? `${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}`
+        ? `${fmtTime(e.ts)} · Spirometer: ${e.scores.join(", ")}${noteText(e)}`
+        : e.type === "glucose"
+        ? `${fmtTime(e.ts)} · Glucose: ${glucoseText(e)}`
         : e.type === "vitals"
         ? `${fmtTime(e.ts)} · Vitals: ${esc(vitalsText(e))}`
         : e.type === "walk"
         ? `${fmtTime(e.ts)} · Walk: ${walkText(e)}`
-        : `${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}`)).join("")}
+        : `${fmtTime(e.ts)} · ${esc(e.name)}: ${e.sets.join("/")} reps ${e.complete ? "✅" : "(partial)"}${noteText(e)}`)).join("")}
       </div>`;
   }).join("") : `<div class="muted">Nothing logged yet.</div>`;
 }
@@ -923,7 +1079,7 @@ function renderData() {
   const lb = S.settings.lastBackup;
   $("bkLast").innerHTML = lb ? `Last backup: <b>${fmtDT(lb)}</b>` : `<b>No backup downloaded yet.</b>`;
   const n = t => S.log.filter(e => e.type === t).length;
-  $("dataInfo").innerHTML = `Version v08<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
+  $("dataInfo").innerHTML = `Version ${APP_VERSION}<br>Stored for: <span style="word-break:break-all">${esc(location.href.split("#")[0].split("?")[0])}</span><br>
     Entries: ${n("spiro")} spirometer, ${n("exercise")} exercise, ${n("vitals")} vitals · ${S.exercises.length} exercise plans<br>
     <span id="persistInfo"></span>`;
   if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
@@ -931,19 +1087,23 @@ function renderData() {
   }).catch(() => {});
 }
 $("bkCsv").onclick = () => {
-  const rows = [["date", "time", "type", "name", "details", "complete",
-                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note", "alerts", "distance_ft"]];
-  const blank = Array(10).fill("");
-  for (const e of [...S.log].sort((a, b) => a.ts - b.ts)) rows.push(e.type === "vitals"
-    ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Vital signs", vitalsText(e), "",
-       e.sys ?? "", e.dia ?? "", e.pulse ?? "", e.temp ?? "", e.temp != null ? e.tempUnit || "F" : "",
-       e.weight ?? "", e.weight != null ? e.weightUnit || "lb" : "", e.note || "", (e.alerts || []).join(" | "), ""]
-    : e.type === "walk"
-    ? [dayKey(e.ts), fmtTime(e.ts), e.type, "Walk", e.desc, "", ...Array(9).fill(""), e.ft ?? ""]
-    : [dayKey(e.ts), fmtTime(e.ts), e.type,
-    e.type === "spiro" ? "Incentive spirometer" : e.name,
-    e.type === "spiro" ? e.scores.join(" ") : e.sets.join(" ") + ` (target ${e.target.sets}x${e.target.reps})`,
-    e.type === "spiro" ? "" : e.complete ? "yes" : "no", ...blank]);
+  const cols = ["date", "time", "type", "name", "details", "complete",
+                "bp_systolic", "bp_diastolic", "pulse", "temperature", "temp_unit", "weight", "weight_unit", "note", "alerts", "distance_ft",
+                "glucose_mgdl", "fasting", "hours_since_meal"];
+  const rows = [cols];
+  const plain = h => h.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  for (const e of [...S.log].sort((a, b) => a.ts - b.ts)) {
+    const o = { date: dayKey(e.ts), time: fmtTime(e.ts), type: e.type, note: e.note || "", alerts: (e.alerts || []).join(" | ") };
+    if (e.type === "vitals") Object.assign(o, { name: "Vital signs", details: vitalsText(e),
+      bp_systolic: e.sys, bp_diastolic: e.dia, pulse: e.pulse, temperature: e.temp, temp_unit: e.temp != null ? e.tempUnit || "F" : "",
+      weight: e.weight, weight_unit: e.weight != null ? e.weightUnit || "lb" : "" });
+    else if (e.type === "walk") Object.assign(o, { name: "Walk", details: e.desc, distance_ft: e.ft });
+    else if (e.type === "glucose") Object.assign(o, { name: "Glucose", details: plain(glucoseText({ ...e, note: "" })),
+      glucose_mgdl: e.glucose, fasting: e.fasting === true ? "yes" : e.fasting === false ? "no" : "", hours_since_meal: e.hrs });
+    else if (e.type === "spiro") Object.assign(o, { name: "Incentive spirometer", details: e.scores.join(" ") });
+    else Object.assign(o, { name: e.name, details: e.sets.join(" ") + ` (target ${e.target.sets}x${e.target.reps})`, complete: e.complete ? "yes" : "no" });
+    rows.push(cols.map(c => o[c] ?? ""));
+  }
   download(`health-log-${dayKey(Date.now())}.csv`, rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
 };
 $("bkFile").onchange = async ev => {
@@ -1020,7 +1180,8 @@ $("fDelete").onclick = () => {
 // refresh hourly tally while app is open
 setInterval(() => { if (curTab === "today") renderToday(); if (curTab === "spiro") renderSpiro();
   if (curTab === "vitals" && !vWhenEdited) setVitalsNow();
-  if (curTab === "walks" && !wWhenEdited && !wEditId) setWalkNow(); }, 60000);
+  if (curTab === "walks" && !wWhenEdited && !wEditId) setWalkNow();
+  if (curTab === "glucose" && !gWhenEdited && !gEditId) setGlucoseNow(); }, 60000);
 renderToday();
 </script>
 </body>
